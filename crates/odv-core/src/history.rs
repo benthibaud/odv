@@ -8,15 +8,19 @@ pub struct DocumentHistory {
     past: Vec<Arc<DocumentAst>>,
     present: Arc<DocumentAst>,
     future: Vec<Arc<DocumentAst>>,
+    saved_snapshot: Arc<DocumentAst>,
     max_depth: usize,
 }
 
 impl DocumentHistory {
     pub fn new(initial: DocumentAst) -> Self {
+        let present = Arc::new(initial);
+        let saved_snapshot = Arc::clone(&present);
         Self {
             past: Vec::new(),
-            present: Arc::new(initial),
+            present,
             future: Vec::new(),
+            saved_snapshot,
             max_depth: 200,
         }
     }
@@ -53,6 +57,14 @@ impl DocumentHistory {
 
     pub fn can_redo(&self) -> bool {
         !self.future.is_empty()
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        !Arc::ptr_eq(&self.present, &self.saved_snapshot) && *self.present != *self.saved_snapshot
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved_snapshot = Arc::clone(&self.present);
     }
 
     pub fn undo(&mut self) -> bool {

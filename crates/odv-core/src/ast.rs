@@ -1,4 +1,11 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+use crate::model::calc::{CalcDocumentContext, CalcModel, project_table, render_calc_table_html};
+use crate::model::lists::{
+    StructuredList, project_list, render_list_cards_html, render_list_table_html,
+    render_semantic_table_html,
+};
 
 pub const CURRENT_SCHEMA_VERSION: u32 = 1;
 
@@ -34,6 +41,133 @@ pub enum TopicStatus {
 pub enum BreakTarget {
     Print,
     Screen,
+}
+
+/// Screen transition scheme inspired by `deckcraft/crates/model/src/anim.rs`,
+/// translated into pure CSS classes without absolute X/Y templates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SlideTransition {
+    None,
+    #[default]
+    Fade,
+    PushLeft,
+    PushUp,
+    ZoomIn,
+    Uncover,
+    Wipe,
+}
+
+impl SlideTransition {
+    pub const ALL: [Self; 7] = [
+        Self::None,
+        Self::Fade,
+        Self::PushLeft,
+        Self::PushUp,
+        Self::ZoomIn,
+        Self::Uncover,
+        Self::Wipe,
+    ];
+
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Self::None => "slide-trans-none",
+            Self::Fade => "slide-trans-fade",
+            Self::PushLeft => "slide-trans-push-left",
+            Self::PushUp => "slide-trans-push-up",
+            Self::ZoomIn => "slide-trans-zoom-in",
+            Self::Uncover => "slide-trans-uncover",
+            Self::Wipe => "slide-trans-wipe",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Fade => "Fade",
+            Self::PushLeft => "Push left",
+            Self::PushUp => "Push up",
+            Self::ZoomIn => "Zoom in",
+            Self::Uncover => "Uncover",
+            Self::Wipe => "Wipe",
+        }
+    }
+}
+
+/// Progressive list item appearance mode in Presentation view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ListReveal {
+    AllAtOnce,
+    #[default]
+    FadeStep,
+    SlideUpStep,
+    HighlightStep,
+}
+
+impl ListReveal {
+    pub const ALL: [Self; 4] = [
+        Self::AllAtOnce,
+        Self::FadeStep,
+        Self::SlideUpStep,
+        Self::HighlightStep,
+    ];
+
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Self::AllAtOnce => "reveal-all",
+            Self::FadeStep => "reveal-fade-step",
+            Self::SlideUpStep => "reveal-slide-up",
+            Self::HighlightStep => "reveal-highlight",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AllAtOnce => "All at once",
+            Self::FadeStep => "Fade step",
+            Self::SlideUpStep => "Slide up",
+            Self::HighlightStep => "Highlight",
+        }
+    }
+}
+
+/// Semantic presentation transition & list reveal configuration stored in `.odv`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresentationConfig {
+    #[serde(default)]
+    pub transition: SlideTransition,
+    #[serde(default)]
+    pub list_reveal: ListReveal,
+    #[serde(default = "default_transition_duration_ms")]
+    pub duration_ms: u16,
+    #[serde(default = "default_step_delay_ms")]
+    pub step_delay_ms: u16,
+}
+
+fn default_transition_duration_ms() -> u16 {
+    320
+}
+
+fn default_step_delay_ms() -> u16 {
+    140
+}
+
+impl Default for PresentationConfig {
+    fn default() -> Self {
+        Self {
+            transition: SlideTransition::default(),
+            list_reveal: ListReveal::default(),
+            duration_ms: default_transition_duration_ms(),
+            step_delay_ms: default_step_delay_ms(),
+        }
+    }
+}
+
+impl PresentationConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Semantic projection mode for the single-source document.
@@ -101,6 +235,38 @@ pub enum BlockNode {
         #[serde(default)]
         visibility: Visibility,
     },
+    Media {
+        id: NodeId,
+        media_id: String,
+        alt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paper_url: Option<String>,
+        #[serde(default)]
+        visibility: Visibility,
+    },
+    Calc {
+        id: NodeId,
+        model: CalcModel,
+        #[serde(default)]
+        visibility: Visibility,
+    },
+    Table {
+        id: NodeId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default)]
+        headers: Vec<String>,
+        #[serde(default)]
+        rows: Vec<Vec<String>>,
+        #[serde(default)]
+        visibility: Visibility,
+    },
+    StructuredList {
+        id: NodeId,
+        list: StructuredList,
+        #[serde(default)]
+        visibility: Visibility,
+    },
     PageBreak {
         id: NodeId,
         target: BreakTarget,
@@ -118,6 +284,10 @@ impl BlockNode {
             | Self::Blockquote { id, .. }
             | Self::List { id, .. }
             | Self::Aside { id, .. }
+            | Self::Media { id, .. }
+            | Self::Calc { id, .. }
+            | Self::Table { id, .. }
+            | Self::StructuredList { id, .. }
             | Self::PageBreak { id, .. }
             | Self::ThematicBreak { id } => *id,
         }
@@ -129,9 +299,65 @@ impl BlockNode {
             | Self::Paragraph { visibility, .. }
             | Self::Blockquote { visibility, .. }
             | Self::List { visibility, .. }
-            | Self::Aside { visibility, .. } => *visibility,
+            | Self::Aside { visibility, .. }
+            | Self::Media { visibility, .. }
+            | Self::Calc { visibility, .. }
+            | Self::Table { visibility, .. }
+            | Self::StructuredList { visibility, .. } => *visibility,
             Self::PageBreak { .. } => Visibility::All,
             Self::ThematicBreak { .. } => Visibility::All,
+        }
+    }
+
+    pub fn set_visibility(&mut self, next: Visibility) -> bool {
+        match self {
+            Self::Heading { visibility, .. }
+            | Self::Paragraph { visibility, .. }
+            | Self::Blockquote { visibility, .. }
+            | Self::List { visibility, .. }
+            | Self::Aside { visibility, .. }
+            | Self::Media { visibility, .. }
+            | Self::Calc { visibility, .. }
+            | Self::Table { visibility, .. }
+            | Self::StructuredList { visibility, .. } => {
+                if *visibility == next {
+                    false
+                } else {
+                    *visibility = next;
+                    true
+                }
+            }
+            Self::PageBreak { .. } | Self::ThematicBreak { .. } => false,
+        }
+    }
+
+    pub fn note(&self) -> Option<&str> {
+        match self {
+            Self::Heading { note, .. } => note.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn kind_label(&self) -> &'static str {
+        match self {
+            Self::Heading { level, .. } => match *level {
+                1 => "Heading 1",
+                2 => "Heading 2",
+                3 => "Heading 3",
+                4 => "Heading 4",
+                _ => "Heading 5",
+            },
+            Self::Paragraph { .. } => "Paragraph",
+            Self::Blockquote { .. } => "Blockquote",
+            Self::List { ordered: false, .. } => "Bullet list",
+            Self::List { ordered: true, .. } => "Numbered list",
+            Self::Aside { .. } => "Callout",
+            Self::Media { .. } => "Media",
+            Self::Calc { .. } => "Calculation",
+            Self::Table { .. } => "Table",
+            Self::StructuredList { .. } => "Structured List",
+            Self::PageBreak { .. } => "Page break",
+            Self::ThematicBreak { .. } => "Separator",
         }
     }
 }
@@ -155,8 +381,14 @@ pub struct DocumentAst {
     pub schema_version: u32,
     pub next_node_id: u64,
     pub title: String,
+    #[serde(default)]
+    pub author: String,
     pub language: String,
     pub blocks: Vec<BlockNode>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub presenter_notes: BTreeMap<u64, String>,
+    #[serde(default, skip_serializing_if = "PresentationConfig::is_default")]
+    pub presentation: PresentationConfig,
 }
 
 impl DocumentAst {
@@ -165,8 +397,30 @@ impl DocumentAst {
             schema_version: CURRENT_SCHEMA_VERSION,
             next_node_id: 1,
             title: title.into(),
+            author: String::new(),
             language: language.into(),
             blocks: Vec::new(),
+            presenter_notes: BTreeMap::new(),
+            presentation: PresentationConfig::default(),
+        }
+    }
+
+    pub fn presenter_note(&self, id: NodeId) -> Option<&str> {
+        self.presenter_notes.get(&id.0).map(String::as_str)
+    }
+
+    pub fn set_presenter_note(&mut self, id: NodeId, note: Option<String>) -> bool {
+        let normalized = note.and_then(|s| (!s.trim().is_empty()).then_some(s));
+        match normalized {
+            Some(text) => {
+                if self.presenter_notes.get(&id.0) == Some(&text) {
+                    false
+                } else {
+                    self.presenter_notes.insert(id.0, text);
+                    true
+                }
+            }
+            None => self.presenter_notes.remove(&id.0).is_some(),
         }
     }
 
@@ -218,6 +472,88 @@ impl DocumentAst {
     pub fn push_page_break(&mut self, target: BreakTarget) -> NodeId {
         let id = self.alloc_id();
         self.blocks.push(BlockNode::PageBreak { id, target });
+        id
+    }
+
+    pub fn push_list(
+        &mut self,
+        ordered: bool,
+        items: Vec<String>,
+        visibility: Visibility,
+    ) -> NodeId {
+        let id = self.alloc_id();
+        let item_inlines = items
+            .into_iter()
+            .map(|text| vec![InlineNode::Text { text }])
+            .collect();
+        self.blocks.push(BlockNode::List {
+            id,
+            ordered,
+            items: item_inlines,
+            visibility,
+        });
+        id
+    }
+
+    pub fn push_thematic_break(&mut self) -> NodeId {
+        let id = self.alloc_id();
+        self.blocks.push(BlockNode::ThematicBreak { id });
+        id
+    }
+
+    pub fn push_media(
+        &mut self,
+        media_id: impl Into<String>,
+        alt: impl Into<String>,
+        paper_url: Option<String>,
+        visibility: Visibility,
+    ) -> NodeId {
+        let id = self.alloc_id();
+        self.blocks.push(BlockNode::Media {
+            id,
+            media_id: media_id.into(),
+            alt: alt.into(),
+            paper_url,
+            visibility,
+        });
+        id
+    }
+
+    pub fn push_calc(&mut self, model: CalcModel, visibility: Visibility) -> NodeId {
+        let id = self.alloc_id();
+        self.blocks.push(BlockNode::Calc {
+            id,
+            model,
+            visibility,
+        });
+        id
+    }
+
+    pub fn push_table(
+        &mut self,
+        title: Option<String>,
+        headers: Vec<String>,
+        rows: Vec<Vec<String>>,
+        visibility: Visibility,
+    ) -> NodeId {
+        let id = self.alloc_id();
+        self.blocks.push(BlockNode::Table {
+            id,
+            title,
+            headers,
+            rows,
+            visibility,
+        });
+        id
+    }
+
+    pub fn push_structured_list(&mut self, list: StructuredList, visibility: Visibility) -> NodeId {
+        let id = self.alloc_id();
+        self.blocks.push(BlockNode::StructuredList {
+            id,
+            list,
+            visibility,
+        });
         id
     }
 
@@ -301,6 +637,7 @@ impl DocumentAst {
     /// Render semantic HTML for the requested view mode, enforcing GDPR physical purge
     /// for public/web/epub targets.
     pub fn to_semantic_html(&self, mode: ViewMode, title_label: &str, hint_label: &str) -> String {
+        let calc_ctx = CalcDocumentContext::from_doc(self);
         let mut body = String::new();
 
         for block in &self.blocks {
@@ -320,11 +657,14 @@ impl DocumentAst {
                     },
                 ) => {
                     let lvl = (*level).clamp(1, 5);
-                    body.push_str(&format!("<h{lvl}>{}</h{lvl}>\n", render_inlines(children)));
+                    body.push_str(&format!(
+                        "<h{lvl}>{}</h{lvl}>\n",
+                        render_inlines_with_calc(children, &calc_ctx)
+                    ));
                     if let Some(n) = note {
                         body.push_str(&format!(
                             "<aside class=\"mindmap-note\">{}</aside>\n",
-                            escape_html(n)
+                            escape_html(&calc_ctx.resolve_inline_text(n))
                         ));
                     }
                 }
@@ -342,11 +682,14 @@ impl DocumentAst {
                     },
                 ) => {
                     let lvl = (*level).clamp(1, 5);
-                    body.push_str(&format!("<h{lvl}>{}</h{lvl}>\n", render_inlines(children)));
+                    body.push_str(&format!(
+                        "<h{lvl}>{}</h{lvl}>\n",
+                        render_inlines_with_calc(children, &calc_ctx)
+                    ));
                     if let Some(n) = note {
                         body.push_str(&format!(
                             "<p class=\"slide-keypoint\">{}</p>\n",
-                            escape_html(n)
+                            escape_html(&calc_ctx.resolve_inline_text(n))
                         ));
                     }
                 }
@@ -359,23 +702,56 @@ impl DocumentAst {
                 ) => {
                     body.push_str("<hr class=\"screen-break\" />\n");
                 }
+                (
+                    ViewMode::Presentation,
+                    b @ (BlockNode::List { .. }
+                    | BlockNode::Blockquote { .. }
+                    | BlockNode::Calc { .. }
+                    | BlockNode::Table { .. }
+                    | BlockNode::StructuredList { .. }),
+                ) => {
+                    append_standard_block(&mut body, b, mode, &calc_ctx);
+                }
                 (ViewMode::Presentation, b) if b.visibility() == Visibility::OnlySlide => {
-                    append_standard_block(&mut body, b, mode);
+                    append_standard_block(&mut body, b, mode, &calc_ctx);
                 }
                 (ViewMode::Presentation, _) => {}
 
-                // Presenter notes (secondary screen): heading context + explanatory text.
-                (ViewMode::PresenterNotes, BlockNode::Heading { level, children, .. }) => {
+                // Presenter notes (secondary screen): heading context + explanatory text + speaker cues.
+                (
+                    ViewMode::PresenterNotes,
+                    BlockNode::Heading {
+                        id,
+                        level,
+                        children,
+                        ..
+                    },
+                ) => {
                     let lvl = (*level).clamp(1, 5);
-                    body.push_str(&format!("<h{lvl}>{}</h{lvl}>\n", render_inlines(children)));
+                    body.push_str(&format!(
+                        "<h{lvl}>{}</h{lvl}>\n",
+                        render_inlines_with_calc(children, &calc_ctx)
+                    ));
+                    if let Some(cue) = self.presenter_note(*id) {
+                        body.push_str(&format!(
+                            "<aside class=\"presenter-cue\">{}</aside>\n",
+                            escape_html(&calc_ctx.resolve_inline_text(cue))
+                        ));
+                    }
                 }
                 (ViewMode::PresenterNotes, b) => {
-                    append_standard_block(&mut body, b, mode);
+                    append_standard_block(&mut body, b, mode, &calc_ctx);
+                    if let Some(cue) = self.presenter_note(b.id()) {
+                        body.push_str(&format!(
+                            "<aside class=\"presenter-cue\">{}</aside>\n",
+                            escape_html(&calc_ctx.resolve_inline_text(cue))
+                        ));
+                    }
                 }
 
                 // Document / Epub / Web
                 (_, b) => {
-                    append_standard_block(&mut body, b, mode);
+                    append_standard_block(&mut body, b, mode, &calc_ctx);
                 }
             }
         }
@@ -403,44 +779,45 @@ impl DocumentAst {
 }
 
 fn is_visible_in_mode(vis: Visibility, mode: ViewMode) -> bool {
-    match (vis, mode) {
-        (Visibility::All, _) => true,
-        // GDPR physical purge: OnlyPrint blocks are stripped from Web and Epub
-        (Visibility::OnlyPrint, ViewMode::Document) => true,
-        (Visibility::OnlyPrint, _) => false,
-        (Visibility::OnlyWeb, ViewMode::Web) => true,
-        (Visibility::OnlyWeb, _) => false,
-        (Visibility::OnlyEpub, ViewMode::Epub) => true,
-        (Visibility::OnlyEpub, _) => false,
-        (Visibility::OnlySlide, ViewMode::Presentation) => true,
-        (Visibility::OnlySlide, _) => false,
-        (Visibility::OnlyMindMap, ViewMode::MindMap) => true,
-        (Visibility::OnlyMindMap, _) => false,
-    }
+    crate::projection::is_visibility_allowed_in_mode(vis, mode)
 }
 
-fn append_standard_block(body: &mut String, block: &BlockNode, mode: ViewMode) {
+fn append_standard_block(
+    body: &mut String,
+    block: &BlockNode,
+    mode: ViewMode,
+    calc_ctx: &CalcDocumentContext,
+) {
     match block {
         BlockNode::Heading {
             level, children, ..
         } => {
             let lvl = (*level).clamp(1, 5);
-            body.push_str(&format!("<h{lvl}>{}</h{lvl}>\n", render_inlines(children)));
+            body.push_str(&format!(
+                "<h{lvl}>{}</h{lvl}>\n",
+                render_inlines_with_calc(children, calc_ctx)
+            ));
         }
         BlockNode::Paragraph { children, .. } => {
-            body.push_str(&format!("<p>{}</p>\n", render_inlines(children)));
+            body.push_str(&format!(
+                "<p>{}</p>\n",
+                render_inlines_with_calc(children, calc_ctx)
+            ));
         }
         BlockNode::Blockquote { children, .. } => {
             body.push_str(&format!(
                 "<blockquote>{}</blockquote>\n",
-                render_inlines(children)
+                render_inlines_with_calc(children, calc_ctx)
             ));
         }
         BlockNode::List { ordered, items, .. } => {
             let tag = if *ordered { "ol" } else { "ul" };
             body.push_str(&format!("<{tag}>\n"));
             for item in items {
-                body.push_str(&format!("<li>{}</li>\n", render_inlines(item)));
+                body.push_str(&format!(
+                    "<li>{}</li>\n",
+                    render_inlines_with_calc(item, calc_ctx)
+                ));
             }
             body.push_str(&format!("</{tag}>\n"));
         }
@@ -454,8 +831,49 @@ fn append_standard_block(body: &mut String, block: &BlockNode, mode: ViewMode) {
                 "<aside class=\"{}\"><h4>{}</h4><p>{}</p></aside>\n",
                 escape_html(kind),
                 escape_html(title),
-                render_inlines(children)
+                render_inlines_with_calc(children, calc_ctx)
             ));
+        }
+        BlockNode::Media {
+            media_id,
+            alt,
+            paper_url,
+            ..
+        } => {
+            let link = paper_url
+                .as_deref()
+                .filter(|u| !u.trim().is_empty())
+                .map(|u| format!(" <a href=\"{0}\">{0}</a>", escape_html(u)))
+                .unwrap_or_default();
+            body.push_str(&format!(
+                "<figure><img src=\"medias/{}.avif\" alt=\"{}\" /><figcaption>{}{}</figcaption></figure>\n",
+                escape_html(media_id),
+                escape_html(alt),
+                escape_html(alt),
+                link
+            ));
+        }
+        BlockNode::Calc { model, .. } => {
+            let table = project_table(model, &model.default_view);
+            let compact = matches!(mode, ViewMode::Presentation);
+            let xhtml = matches!(mode, ViewMode::Epub);
+            body.push_str(&render_calc_table_html(&table, compact, xhtml));
+        }
+        BlockNode::Table {
+            title,
+            headers,
+            rows,
+            ..
+        } => {
+            body.push_str(&render_semantic_table_html(title.as_deref(), headers, rows));
+        }
+        BlockNode::StructuredList { list, .. } => {
+            let projected = project_list(list, None);
+            if matches!(mode, ViewMode::Epub) {
+                body.push_str(&render_list_cards_html(&projected));
+            } else {
+                body.push_str(&render_list_table_html(&projected, false));
+            }
         }
         BlockNode::PageBreak { target, .. } => match (target, mode) {
             (BreakTarget::Print, ViewMode::Document) => {
@@ -485,16 +903,25 @@ fn plain_text_inlines(nodes: &[InlineNode]) -> String {
     out
 }
 
-fn render_inlines(nodes: &[InlineNode]) -> String {
+fn render_inlines_with_calc(nodes: &[InlineNode], calc_ctx: &CalcDocumentContext) -> String {
     let mut out = String::new();
     for node in nodes {
         match node {
-            InlineNode::Text { text } => out.push_str(&escape_html(text)),
+            InlineNode::Text { text } => {
+                let resolved = calc_ctx.resolve_inline_text(text);
+                out.push_str(&escape_html(&resolved));
+            }
             InlineNode::Strong { children } => {
-                out.push_str(&format!("<strong>{}</strong>", render_inlines(children)));
+                out.push_str(&format!(
+                    "<strong>{}</strong>",
+                    render_inlines_with_calc(children, calc_ctx)
+                ));
             }
             InlineNode::Emphasis { children } => {
-                out.push_str(&format!("<em>{}</em>", render_inlines(children)));
+                out.push_str(&format!(
+                    "<em>{}</em>",
+                    render_inlines_with_calc(children, calc_ctx)
+                ));
             }
             InlineNode::Code { text } => {
                 out.push_str(&format!("<code>{}</code>", escape_html(text)));
@@ -504,7 +931,7 @@ fn render_inlines(nodes: &[InlineNode]) -> String {
     out
 }
 
-pub(crate) fn escape_html(input: &str) -> String {
+pub fn escape_html(input: &str) -> String {
     input
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -578,7 +1005,10 @@ mod tests {
     fn contract_presentation_and_presenter_notes_separation() {
         let mut doc = DocumentAst::new("Keynote", "fr");
         doc.push_heading(1, "Vision", Some("3 key points on screen".into()));
-        doc.push_paragraph("Detailed speaker script for secondary monitor.", Visibility::All);
+        doc.push_paragraph(
+            "Detailed speaker script for secondary monitor.",
+            Visibility::All,
+        );
 
         let slide_html = doc.to_semantic_html(ViewMode::Presentation, "ODV", "F2");
         assert!(slide_html.contains("<h1>Vision</h1>"));

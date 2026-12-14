@@ -1,8 +1,13 @@
 use crate::ast::{CURRENT_SCHEMA_VERSION, DocumentAst};
+use crate::media::{
+    MediaError, avif_entry_name, decode_avif_to_png, encode_rgba8_to_avif_and_png,
+    import_image_as_avif_and_png, is_valid_png, png_fallback_entry_name, validate_media_id,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -25,6 +30,8 @@ pub enum FormatError {
 pub struct OdvMetadata {
     pub schema_version: u32,
     pub title: String,
+    #[serde(default)]
+    pub author: String,
     pub language: String,
     pub created_with: String,
 }
@@ -43,6 +50,7 @@ impl OdvPackage {
         let meta = OdvMetadata {
             schema_version: CURRENT_SCHEMA_VERSION,
             title: document.title.clone(),
+            author: document.author.clone(),
             language: document.language.clone(),
             created_with: concat!("odv-core/", env!("CARGO_PKG_VERSION")).to_string(),
         };
@@ -151,14 +159,118 @@ impl OdvPackage {
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<(), FormatError> {
+        static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
         let bytes = self.write_to_bytes()?;
-        std::fs::write(path, bytes)?;
+        // Verify ZIP integrity in memory before touching disk.
+        let _ = Self::read_from_bytes(&bytes)?;
+
+        let parent = match path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("document.odv");
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!(".{file_name}.odv.tmp.{}.{seq}", std::process::id());
+        let tmp_path = parent.join(tmp_name);
+
+        let write_res = (|| -> Result<(), FormatError> {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
+            file.write_all(&bytes)?;
+            file.flush()?;
+            file.sync_all()?;
+            Ok(())
+        })();
+
+        if let Err(err) = write_res {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+
+        // Re-read the temporary file from disk and validate the ZIP archive before atomic rename.
+        let disk_bytes = match std::fs::read(&tmp_path) {
+            Ok(data) => data,
+            Err(err) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(FormatError::Io(err));
+            }
+        };
+        if let Err(err) = Self::read_from_bytes(&disk_bytes) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err);
+        }
+
+        if let Err(err) = std::fs::rename(&tmp_path, path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(FormatError::Io(err));
+        }
+
+        if let Ok(dir) = std::fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
         Ok(())
     }
 
     pub fn load_from_file(path: &Path) -> Result<Self, FormatError> {
         let bytes = std::fs::read(path)?;
         Self::read_from_bytes(&bytes)
+    }
+
+    /// Encode raw RGBA8 pixels as AVIF + static PNG fallback and store both in `medias/`.
+    pub fn attach_media_rgba8(
+        &mut self,
+        id: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(String, String), MediaError> {
+        validate_media_id(id)?;
+        let encoded = encode_rgba8_to_avif_and_png(width, height, rgba, 75, 8)?;
+        let avif_name = avif_entry_name(id);
+        let png_name = png_fallback_entry_name(id);
+        self.medias.insert(avif_name.clone(), encoded.avif_bytes);
+        self.medias.insert(png_name.clone(), encoded.png_bytes);
+        Ok((avif_name, png_name))
+    }
+
+    /// Decode any supported raster image bytes and store AVIF + static PNG fallback in `medias/`.
+    pub fn attach_media_bytes(
+        &mut self,
+        id: &str,
+        input_bytes: &[u8],
+    ) -> Result<(String, String), MediaError> {
+        validate_media_id(id)?;
+        let encoded = import_image_as_avif_and_png(input_bytes, 75, 8)?;
+        let avif_name = avif_entry_name(id);
+        let png_name = png_fallback_entry_name(id);
+        self.medias.insert(avif_name.clone(), encoded.avif_bytes);
+        self.medias.insert(png_name.clone(), encoded.png_bytes);
+        Ok((avif_name, png_name))
+    }
+
+    /// Resolve a static PNG fallback for `id`, returning `{id}.png` if present and valid,
+    /// or decoding `{id}.avif` to PNG in pure Rust.
+    pub fn resolve_png_fallback(&self, id: &str) -> Result<Vec<u8>, MediaError> {
+        validate_media_id(id)?;
+        let png_name = png_fallback_entry_name(id);
+        if let Some(png_bytes) = self.medias.get(&png_name)
+            && is_valid_png(png_bytes)
+        {
+            return Ok(png_bytes.clone());
+        }
+        let avif_name = avif_entry_name(id);
+        let avif_bytes = self
+            .medias
+            .get(&avif_name)
+            .ok_or_else(|| MediaError::NotFound(avif_name.clone()))?;
+        let (png_bytes, _, _) = decode_avif_to_png(avif_bytes)?;
+        Ok(png_bytes)
     }
 }
 
@@ -178,8 +290,11 @@ mod tests {
             .insert("tokens.css".into(), ":root { --scale: 1.25; }".into());
         pkg.medias.insert("figure.avif".into(), vec![0, 1, 2, 3]);
 
-        let bytes = pkg.write_to_bytes().expect("ZIP serialization must succeed");
-        let restored = OdvPackage::read_from_bytes(&bytes).expect("ZIP deserialization must succeed");
+        let bytes = pkg
+            .write_to_bytes()
+            .expect("ZIP serialization must succeed");
+        let restored =
+            OdvPackage::read_from_bytes(&bytes).expect("ZIP deserialization must succeed");
 
         assert_eq!(restored.meta.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(restored.document, pkg.document);
@@ -198,5 +313,48 @@ mod tests {
                 max_supported: 1
             }
         ));
+    }
+
+    #[test]
+    fn contract_atomic_save_to_file_preserves_target_and_leaves_no_tmp() {
+        let test_dir =
+            std::env::temp_dir().join(format!("odv_atomic_save_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&test_dir);
+        std::fs::create_dir_all(&test_dir).expect("temp dir must be created");
+
+        let target = test_dir.join("doc.odv");
+
+        let mut doc1 = DocumentAst::new("First Version", "en");
+        doc1.push_paragraph("Initial content.", Visibility::All);
+        let pkg1 = OdvPackage::new(doc1.clone());
+        pkg1.save_to_file(&target)
+            .expect("initial atomic save must succeed");
+
+        let entries_after_first: Vec<String> = std::fs::read_dir(&test_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries_after_first, vec!["doc.odv".to_string()]);
+        assert_eq!(OdvPackage::load_from_file(&target).unwrap().document, doc1);
+
+        let mut doc2 = DocumentAst::new("Second Version", "fr");
+        doc2.push_paragraph("Updated content.", Visibility::All);
+        let pkg2 = OdvPackage::new(doc2.clone());
+        pkg2.save_to_file(&target)
+            .expect("second atomic save must overwrite target");
+
+        let entries_after_second: Vec<String> = std::fs::read_dir(&test_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries_after_second, vec!["doc.odv".to_string()]);
+        assert_eq!(OdvPackage::load_from_file(&target).unwrap().document, doc2);
+
+        let missing_dir_target = test_dir.join("nonexistent_subdir").join("doc.odv");
+        let err = pkg2.save_to_file(&missing_dir_target).unwrap_err();
+        assert!(matches!(err, FormatError::Io(_)));
+        assert_eq!(OdvPackage::load_from_file(&target).unwrap().document, doc2);
+
+        let _ = std::fs::remove_dir_all(&test_dir);
     }
 }

@@ -11,15 +11,14 @@ pub enum Locale {
 
 struct I18nState {
     locale: Locale,
-    fr_catalog: Catalog,
+    fr_catalog: Option<Catalog>,
 }
 
 static STATE: OnceLock<RwLock<I18nState>> = OnceLock::new();
 
 fn state() -> &'static RwLock<I18nState> {
     STATE.get_or_init(|| {
-        let fr_catalog =
-            Catalog::parse(FR_MO).expect("embedded French .mo catalog must be valid");
+        let fr_catalog = Catalog::parse(FR_MO).ok();
         let default_locale = detect_system_locale();
         RwLock::new(I18nState {
             locale: default_locale,
@@ -48,10 +47,7 @@ pub fn set_locale(locale: Locale) {
 
 /// Return the currently active locale.
 pub fn current_locale() -> Locale {
-    state()
-        .read()
-        .map(|g| g.locale)
-        .unwrap_or(Locale::En)
+    state().read().map(|g| g.locale).unwrap_or(Locale::En)
 }
 
 /// Translate an English source string into the active locale.
@@ -61,7 +57,11 @@ pub fn tr(msgid: &str) -> String {
     };
     match guard.locale {
         Locale::En => msgid.to_string(),
-        Locale::Fr => guard.fr_catalog.gettext(msgid).to_string(),
+        Locale::Fr => guard
+            .fr_catalog
+            .as_ref()
+            .map(|cat| cat.gettext(msgid).to_string())
+            .unwrap_or_else(|| msgid.to_string()),
     }
 }
 
@@ -76,5 +76,9 @@ mod tests {
 
         set_locale(Locale::Fr);
         assert_eq!(tr("Switch view (F2)"), "Changer de vue (F2)");
+        assert_eq!(tr("Mind Map (h1-h5)"), "Carte Mentale (h1-h5)");
+        assert_eq!(tr("Unsaved"), "Non enregistré");
+        assert_eq!(tr("Saved"), "Enregistré");
+        assert_eq!(tr("Cancel (Esc)"), "Annuler (Échap)");
     }
 }

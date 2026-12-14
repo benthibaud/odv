@@ -11,6 +11,9 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 authors = ["Ben Thibaud <b_thibaud@laposte.net>"]
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 [profile.dev.package.vello_cpu]
 opt-level = 3
 

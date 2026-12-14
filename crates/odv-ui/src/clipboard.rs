@@ -2,7 +2,6 @@ use arboard::Clipboard;
 
 /// Persistent clipboard handle kept alive for the whole application lifetime
 /// so X11 clipboard ownership is preserved after copy operations.
-#[allow(dead_code)]
 pub struct PersistentClipboard {
     inner: Option<Clipboard>,
 }

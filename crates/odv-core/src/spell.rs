@@ -20,6 +20,12 @@ pub struct SpellChecker {
     dict: Dictionary,
 }
 
+impl std::fmt::Debug for SpellChecker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpellChecker").finish_non_exhaustive()
+    }
+}
+
 impl SpellChecker {
     /// Build a spellchecker from raw `.aff` and `.dic` contents.
     pub fn from_aff_dic(aff: &str, dic: &str) -> Result<Self, SpellError> {
@@ -42,14 +48,16 @@ impl SpellChecker {
                 let aff_path = dir.join(format!("{name}.aff"));
                 let dic_path = dir.join(format!("{name}.dic"));
                 if aff_path.is_file() && dic_path.is_file() {
-                    let aff = std::fs::read_to_string(&aff_path).map_err(|source| SpellError::Io {
-                        path: aff_path,
-                        source,
-                    })?;
-                    let dic = std::fs::read_to_string(&dic_path).map_err(|source| SpellError::Io {
-                        path: dic_path,
-                        source,
-                    })?;
+                    let aff =
+                        std::fs::read_to_string(&aff_path).map_err(|source| SpellError::Io {
+                            path: aff_path,
+                            source,
+                        })?;
+                    let dic =
+                        std::fs::read_to_string(&dic_path).map_err(|source| SpellError::Io {
+                            path: dic_path,
+                            source,
+                        })?;
                     return Self::from_aff_dic(&aff, &dic);
                 }
             }
@@ -77,9 +85,12 @@ impl SpellChecker {
             match (word_start, is_word_char) {
                 (None, true) => word_start = Some(idx),
                 (Some(start), false) => {
-                    let slice = trim_word_edges(&text[start..idx]);
+                    let raw = &text[start..idx];
+                    let trimmed_start = raw.trim_start_matches(is_edge_punct);
+                    let lead = raw.len() - trimmed_start.len();
+                    let slice = trimmed_start.trim_end_matches(is_edge_punct);
                     if !slice.is_empty() && !self.dict.check(slice) {
-                        errors.push((start, slice));
+                        errors.push((start + lead, slice));
                     }
                     word_start = None;
                 }
@@ -87,17 +98,20 @@ impl SpellChecker {
             }
         }
         if let Some(start) = word_start {
-            let slice = trim_word_edges(&text[start..]);
+            let raw = &text[start..];
+            let trimmed_start = raw.trim_start_matches(is_edge_punct);
+            let lead = raw.len() - trimmed_start.len();
+            let slice = trimmed_start.trim_end_matches(is_edge_punct);
             if !slice.is_empty() && !self.dict.check(slice) {
-                errors.push((start, slice));
+                errors.push((start + lead, slice));
             }
         }
         errors
     }
 }
 
-fn trim_word_edges(s: &str) -> &str {
-    s.trim_matches(|c: char| c == '\'' || c == '’' || c == '-')
+fn is_edge_punct(c: char) -> bool {
+    c == '\'' || c == '’' || c == '-'
 }
 
 fn candidate_names(lang_tag: &str) -> Vec<String> {

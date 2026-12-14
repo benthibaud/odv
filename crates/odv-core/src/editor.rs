@@ -1,888 +1,320 @@
-use crate::ast::{
-    BlockNode, BreakTarget, DocumentAst, InlineNode, NodeId, ViewMode, Visibility, escape_html,
-};
-use crate::document_view::{PaperFormat, paginate_document};
+use crate::ast::{BlockNode, BreakTarget, DocumentAst, InlineNode, NodeId, ViewMode, escape_html};
+pub use crate::commands::{Command, CommandOutcome, CommandRejection};
 use crate::history::DocumentHistory;
-use crate::mindmap::{MindMapStructure, render_mindmap_tree_html};
-use crate::presentation::{ScreenRatio, build_slides, render_slide_stage_html};
-use crate::typo::{AutoTextCatalog, TypoProfile, apply_micro_typo};
-
-/// Caret position inside a specific block of the AST (UTF-8 char-boundary offset).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cursor {
-    pub block_id: NodeId,
-    pub offset: usize,
-}
+pub use crate::model::selection::{Cursor, Selection, SelectionSpan};
+use crate::model::selection::{block_plain_text, clamp_char_boundary, list_item_ranges};
+use crate::projection::document::{PaperFormat, paginate_document};
+use crate::projection::mindmap::{MindMapStructure, render_mindmap_tree_html};
+use crate::projection::presentation::{ScreenRatio, build_slides, render_slide_stage_html};
+use crate::projection::{is_block_visible_in_mode, visible_editable_block_ids};
+use crate::spell::SpellChecker;
+use crate::typo::AutoTextCatalog;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct InlineStyle {
-    bold: bool,
-    italic: bool,
-    code: bool,
+pub(crate) struct InlineStyle {
+    pub(crate) bold: bool,
+    pub(crate) italic: bool,
+    pub(crate) code: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct StyledRun {
-    text: String,
-    style: InlineStyle,
+pub(crate) struct StyledRun {
+    pub(crate) text: String,
+    pub(crate) style: InlineStyle,
 }
 
-/// Interactive semantic editor state combining `DocumentHistory`, caret, and intra-block selection.
+/// Interactive semantic editor state combining `DocumentHistory` and unified `Selection`.
 #[derive(Debug, Clone)]
 pub struct EditorState {
     pub history: DocumentHistory,
-    pub cursor: Option<Cursor>,
-    /// Selection anchor (can be in the same block or a different block for multi-paragraph selection).
-    pub selection_anchor: Option<Cursor>,
-    /// True when the entire document is selected (`Ctrl+A`).
-    pub select_all_document: bool,
+    pub selection: Selection,
+    spell_checker: Option<Arc<SpellChecker>>,
+    pub(crate) spell_enabled: bool,
+    pub(crate) active_view: ViewMode,
 }
 
 impl EditorState {
     pub fn new(doc: DocumentAst) -> Self {
-        let first_block = doc.blocks.first().map(|b| Cursor {
-            block_id: b.id(),
-            offset: 0,
-        });
+        let selection = Selection::from_first_block(&doc);
         Self {
             history: DocumentHistory::new(doc),
-            cursor: first_block,
-            selection_anchor: None,
-            select_all_document: false,
+            selection,
+            spell_checker: None,
+            spell_enabled: true,
+            active_view: ViewMode::Document,
         }
+    }
+
+    pub fn active_view(&self) -> ViewMode {
+        self.active_view
+    }
+
+    pub fn set_view_mode(&mut self, mode: ViewMode) {
+        self.apply(Command::SetViewMode { mode });
+    }
+
+    pub fn cursor(&self) -> Option<Cursor> {
+        self.selection.focus
+    }
+
+    pub fn apply(&mut self, command: Command) -> CommandOutcome {
+        crate::commands::apply_command(self, command)
     }
 
     pub fn document(&self) -> &DocumentAst {
         self.history.current()
     }
 
-    pub fn focus_block(&mut self, block_id: NodeId) {
-        if let Some(block) = self
-            .history
-            .current()
-            .blocks
-            .iter()
-            .find(|b| b.id() == block_id)
-        {
-            let len = block_plain_len(block);
-            self.cursor = Some(Cursor {
-                block_id,
-                offset: len,
-            });
-            self.selection_anchor = None;
-            self.select_all_document = false;
+    pub fn is_dirty(&self) -> bool {
+        self.history.is_dirty()
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.history.mark_saved();
+    }
+
+    pub fn save_odv(&mut self, path: &std::path::Path) -> Result<(), crate::format::FormatError> {
+        let pkg = crate::format::OdvPackage::new(self.document().clone());
+        pkg.save_to_file(path)?;
+        self.mark_saved();
+        Ok(())
+    }
+
+    pub fn set_spell_checker(&mut self, checker: Option<Arc<SpellChecker>>) {
+        self.spell_checker = checker;
+    }
+
+    pub fn toggle_spell_check(&mut self) -> bool {
+        self.apply(Command::ToggleSpellCheck);
+        self.is_spell_check_active()
+    }
+
+    pub fn is_spell_check_active(&self) -> bool {
+        self.spell_enabled && self.spell_checker.is_some()
+    }
+
+    pub fn spell_errors_in_block(&self, block_id: NodeId) -> Vec<(usize, String)> {
+        if !self.spell_enabled {
+            return Vec::new();
         }
+        let Some(checker) = &self.spell_checker else {
+            return Vec::new();
+        };
+        let Some(text) = self.active_block_text(block_id) else {
+            return Vec::new();
+        };
+        checker
+            .check_indices(&text)
+            .into_iter()
+            .map(|(offset, word)| (offset, word.to_string()))
+            .collect()
+    }
+
+    fn spell_ranges_for(&self, children: &[InlineNode]) -> Vec<(usize, usize)> {
+        if !self.spell_enabled {
+            return Vec::new();
+        }
+        let Some(checker) = &self.spell_checker else {
+            return Vec::new();
+        };
+        let plain = flatten_runs(&inlines_to_runs(children));
+        checker
+            .check_indices(&plain)
+            .into_iter()
+            .map(|(start, word)| (start, start + word.len()))
+            .collect()
+    }
+
+    pub fn focus_block(&mut self, block_id: NodeId) {
+        self.apply(Command::FocusBlock { block_id });
     }
 
     /// Place the caret at an exact UTF-8 byte `offset` inside `block_id`,
     /// optionally extending an existing selection (intra-block or multi-block).
     pub fn set_cursor_at(&mut self, block_id: NodeId, offset: usize, extend_selection: bool) {
-        self.select_all_document = false;
-        let Some(text) = self.active_block_text(block_id) else {
-            return;
-        };
-        let clamped = clamp_char_boundary(&text, offset);
-        if extend_selection {
-            if self.selection_anchor.is_none() {
-                self.selection_anchor = self.cursor;
-            }
-        } else {
-            self.selection_anchor = None;
-        }
-        self.cursor = Some(Cursor {
+        self.apply(Command::SetCursorAt {
             block_id,
-            offset: clamped,
+            offset,
+            extend_selection,
         });
     }
 
     /// Select the whole word surrounding `offset` inside `block_id` (double-click).
     pub fn select_word_at(&mut self, block_id: NodeId, offset: usize) {
-        let Some(text) = self.active_block_text(block_id) else {
-            return;
-        };
-        if text.is_empty() {
-            self.set_cursor_at(block_id, 0, false);
-            return;
-        }
-        let pos = clamp_char_boundary(&text, offset).min(text.len());
-        let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-' || c == '\'' || c == '’';
-
-        let mut start = pos;
-        while start > 0 {
-            let (prev_idx, ch) = text[..start].char_indices().next_back().unwrap();
-            if !is_word(ch) {
-                break;
-            }
-            start = prev_idx;
-        }
-        let mut end = pos;
-        while end < text.len() {
-            let ch = text[end..].chars().next().unwrap();
-            if !is_word(ch) {
-                break;
-            }
-            end += ch.len_utf8();
-        }
-        self.selection_anchor = Some(Cursor {
-            block_id,
-            offset: start,
-        });
-        self.cursor = Some(Cursor {
-            block_id,
-            offset: end,
-        });
+        self.apply(Command::SelectWordAt { block_id, offset });
     }
 
     /// Return ordered `(start, end)` byte range of the active intra-block selection, if non-empty.
     pub fn selection_range(&self) -> Option<(usize, usize)> {
-        let cur = self.cursor?;
-        let anchor = self.selection_anchor?;
-        if anchor.block_id != cur.block_id || anchor.offset == cur.offset {
-            None
-        } else {
-            Some((anchor.offset.min(cur.offset), anchor.offset.max(cur.offset)))
-        }
+        self.selection.intra_block_range()
     }
 
     /// Return ordered `(start, end)` byte range selected inside `block_id`
     /// (supports `Ctrl+A`, intra-block selection, and cross-block multi-paragraph selection).
     pub fn selection_block_range(&self, block_id: NodeId) -> Option<(usize, usize)> {
-        let doc = self.history.current();
-        let block = doc.blocks.iter().find(|b| b.id() == block_id)?;
-        let len = block_plain_len(block);
-        if self.select_all_document {
-            return (len > 0).then_some((0, len));
-        }
-        let cur = self.cursor?;
-        let anchor = self.selection_anchor?;
-        if anchor.block_id == cur.block_id {
-            return if block_id == cur.block_id {
-                self.selection_range()
-            } else {
-                None
-            };
-        }
-        let a_idx = doc.index_of(anchor.block_id)?;
-        let c_idx = doc.index_of(cur.block_id)?;
-        let b_idx = doc.index_of(block_id)?;
-        let (start_cur, start_idx, end_cur, end_idx) = if a_idx < c_idx {
-            (anchor, a_idx, cur, c_idx)
-        } else {
-            (cur, c_idx, anchor, a_idx)
-        };
-        if b_idx < start_idx || b_idx > end_idx {
-            None
-        } else if b_idx == start_idx {
-            (start_cur.offset < len).then_some((start_cur.offset, len))
-        } else if b_idx == end_idx {
-            (end_cur.offset > 0).then_some((0, end_cur.offset.min(len)))
-        } else {
-            (len > 0).then_some((0, len))
-        }
+        self.selection
+            .block_range_in_view(self.history.current(), block_id, self.active_view)
     }
 
     pub fn move_left(&mut self, extend_selection: bool) {
-        let Some(mut cur) = self.cursor else { return };
-        let Some(text) = self.active_block_text(cur.block_id) else {
-            return;
-        };
-        if extend_selection && self.selection_anchor.is_none() {
-            self.selection_anchor = Some(cur);
-        } else if !extend_selection {
-            if let Some((start, _)) = self.selection_range() {
-                cur.offset = start;
-                self.cursor = Some(cur);
-                self.selection_anchor = None;
-                return;
-            }
-            self.selection_anchor = None;
-        }
-        if cur.offset > 0 {
-            let prev = text[..cur.offset]
-                .char_indices()
-                .next_back()
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-            cur.offset = prev;
-            self.cursor = Some(cur);
-        }
+        self.apply(Command::MoveLeft { extend_selection });
     }
 
     pub fn move_right(&mut self, extend_selection: bool) {
-        let Some(mut cur) = self.cursor else { return };
-        let Some(text) = self.active_block_text(cur.block_id) else {
-            return;
-        };
-        if extend_selection && self.selection_anchor.is_none() {
-            self.selection_anchor = Some(cur);
-        } else if !extend_selection {
-            if let Some((_, end)) = self.selection_range() {
-                cur.offset = end;
-                self.cursor = Some(cur);
-                self.selection_anchor = None;
-                return;
-            }
-            self.selection_anchor = None;
-        }
-        if cur.offset < text.len() {
-            let next = text[cur.offset..]
-                .char_indices()
-                .nth(1)
-                .map(|(i, _)| cur.offset + i)
-                .unwrap_or(text.len());
-            cur.offset = next;
-            self.cursor = Some(cur);
-        }
+        self.apply(Command::MoveRight { extend_selection });
     }
 
     pub fn move_word_left(&mut self, extend_selection: bool) {
-        let Some(mut cur) = self.cursor else { return };
-        let Some(text) = self.active_block_text(cur.block_id) else {
-            return;
-        };
-        if extend_selection && self.selection_anchor.is_none() {
-            self.selection_anchor = Some(cur);
-        } else if !extend_selection {
-            self.selection_anchor = None;
-        }
-        let mut pos = clamp_char_boundary(&text, cur.offset);
-        while pos > 0 {
-            let prev = text[..pos]
-                .char_indices()
-                .next_back()
-                .map(|(i, c)| (i, c))
-                .unwrap();
-            if !prev.1.is_whitespace() {
-                break;
-            }
-            pos = prev.0;
-        }
-        while pos > 0 {
-            let prev = text[..pos]
-                .char_indices()
-                .next_back()
-                .map(|(i, c)| (i, c))
-                .unwrap();
-            if prev.1.is_whitespace() {
-                break;
-            }
-            pos = prev.0;
-        }
-        cur.offset = pos;
-        self.cursor = Some(cur);
+        self.apply(Command::MoveWordLeft { extend_selection });
     }
 
     pub fn move_word_right(&mut self, extend_selection: bool) {
-        let Some(mut cur) = self.cursor else { return };
-        let Some(text) = self.active_block_text(cur.block_id) else {
-            return;
-        };
-        if extend_selection && self.selection_anchor.is_none() {
-            self.selection_anchor = Some(cur);
-        } else if !extend_selection {
-            self.selection_anchor = None;
-        }
-        let mut pos = clamp_char_boundary(&text, cur.offset);
-        while pos < text.len() {
-            let ch = text[pos..].chars().next().unwrap();
-            if ch.is_whitespace() {
-                break;
-            }
-            pos += ch.len_utf8();
-        }
-        while pos < text.len() {
-            let ch = text[pos..].chars().next().unwrap();
-            if !ch.is_whitespace() {
-                break;
-            }
-            pos += ch.len_utf8();
-        }
-        cur.offset = pos;
-        self.cursor = Some(cur);
+        self.apply(Command::MoveWordRight { extend_selection });
     }
 
     pub fn move_home(&mut self, extend_selection: bool) {
-        let Some(mut cur) = self.cursor else { return };
-        if extend_selection && self.selection_anchor.is_none() {
-            self.selection_anchor = Some(cur);
-        } else if !extend_selection {
-            self.selection_anchor = None;
-        }
-        cur.offset = 0;
-        self.cursor = Some(cur);
+        self.apply(Command::MoveHome { extend_selection });
     }
 
     pub fn move_end(&mut self, extend_selection: bool) {
-        let Some(mut cur) = self.cursor else { return };
-        let Some(text) = self.active_block_text(cur.block_id) else {
-            return;
-        };
-        if extend_selection && self.selection_anchor.is_none() {
-            self.selection_anchor = Some(cur);
-        } else if !extend_selection {
-            self.selection_anchor = None;
-        }
-        cur.offset = text.len();
-        self.cursor = Some(cur);
+        self.apply(Command::MoveEnd { extend_selection });
     }
 
     pub fn select_all_in_block(&mut self) {
-        self.select_all_document = false;
-        let Some(mut cur) = self.cursor else { return };
-        let Some(text) = self.active_block_text(cur.block_id) else {
-            return;
-        };
-        self.selection_anchor = Some(Cursor {
-            block_id: cur.block_id,
-            offset: 0,
-        });
-        cur.offset = text.len();
-        self.cursor = Some(cur);
+        self.apply(Command::SelectAllInBlock);
     }
 
     /// Select the entire document (`Ctrl+A`).
     pub fn select_all_doc(&mut self) {
-        self.select_all_document = true;
-        self.selection_anchor = None;
+        self.apply(Command::SelectAllDocument);
     }
 
     /// Insert an explicit print or screen page break after the active block.
     pub fn insert_page_break(&mut self, target: BreakTarget) -> Option<NodeId> {
-        let cur = self.cursor?;
-        self.history.apply(|doc| {
+        let cur = self.cursor()?;
+        if self.apply(Command::InsertPageBreak { target }) == CommandOutcome::Applied {
+            let doc = self.history.current();
             let idx = doc.index_of(cur.block_id)?;
-            let id = doc.alloc_id();
-            doc.blocks
-                .insert(idx + 1, BlockNode::PageBreak { id, target });
-            Some(id)
-        })
+            doc.blocks.get(idx + 1).map(|b| b.id())
+        } else {
+            None
+        }
     }
 
     /// Mind Map: toggle `collapsed` state on the active heading (`Space`).
     pub fn toggle_heading_collapsed(&mut self) -> bool {
-        let Some(cur) = self.cursor else { return false };
-        self.history.apply(|doc| {
-            if let Some(BlockNode::Heading { collapsed, .. }) = doc.block_mut(cur.block_id) {
-                *collapsed = !*collapsed;
-                true
-            } else {
-                false
-            }
-        })
+        self.apply(Command::ToggleHeadingCollapsed) == CommandOutcome::Applied
     }
 
     /// Mind Map: insert a sibling heading (same level) after the active branch (`Enter` in Mind Map).
     pub fn add_mindmap_sibling(&mut self, default_title: &str) -> Option<NodeId> {
-        self.add_mindmap_relative(default_title, 0)
+        if self.apply(Command::AddMindMapSibling {
+            default_title: default_title.to_string(),
+        }) == CommandOutcome::Applied
+        {
+            self.cursor().map(|c| c.block_id)
+        } else {
+            None
+        }
     }
 
     /// Mind Map: insert a child heading (`level + 1`) inside the active branch (`Tab` in Mind Map).
     pub fn add_mindmap_child(&mut self, default_title: &str) -> Option<NodeId> {
-        self.add_mindmap_relative(default_title, 1)
-    }
-
-    fn add_mindmap_relative(&mut self, default_title: &str, level_delta: u8) -> Option<NodeId> {
-        let cur = self.cursor?;
-        let new_id = self.history.apply(|doc| {
-            let item = doc.mindmap_outline().into_iter().find(|it| it.id == cur.block_id)?;
-            let new_level = (item.level + level_delta).clamp(1, 5);
-            let insert_at = if level_delta == 0 {
-                item.end_index_exclusive
-            } else {
-                (item.start_index + 1).min(doc.blocks.len())
-            };
-            let id = doc.alloc_id();
-            doc.blocks.insert(
-                insert_at,
-                BlockNode::Heading {
-                    id,
-                    level: new_level,
-                    children: vec![InlineNode::Text {
-                        text: default_title.to_string(),
-                    }],
-                    note: None,
-                    collapsed: false,
-                    status: None,
-                    visibility: Visibility::All,
-                },
-            );
-            Some(id)
-        })?;
-        self.focus_block(new_id);
-        Some(new_id)
+        if self.apply(Command::AddMindMapChild {
+            default_title: default_title.to_string(),
+        }) == CommandOutcome::Applied
+        {
+            self.cursor().map(|c| c.block_id)
+        } else {
+            None
+        }
     }
 
     /// Mind Map: move the active heading branch up or down among sibling branches (`Ctrl+Up`/`Down`).
     pub fn move_active_branch(&mut self, up: bool) -> bool {
-        let Some(cur) = self.cursor else { return false };
-        self.history.apply(|doc| {
-            let outline = doc.mindmap_outline();
-            let Some(pos) = outline.iter().position(|it| it.id == cur.block_id) else {
-                return false;
-            };
-            let current = &outline[pos];
-            if up {
-                let Some(prev_sibling) = outline[..pos]
-                    .iter()
-                    .rfind(|it| it.level == current.level)
-                else {
-                    return false;
-                };
-                doc.move_branch(cur.block_id, prev_sibling.start_index)
-            } else {
-                let Some(next_sibling) = outline[pos + 1..]
-                    .iter()
-                    .find(|it| it.level == current.level)
-                else {
-                    return false;
-                };
-                doc.move_branch(cur.block_id, next_sibling.end_index_exclusive)
-            }
-        })
+        self.apply(Command::MoveActiveBranch { up }) == CommandOutcome::Applied
     }
 
     pub fn delete_forward(&mut self) {
-        let Some(cur) = self.cursor else { return };
-        if self.selection_range().is_some() {
-            self.backspace();
-            return;
-        }
-        self.history.apply(|doc| {
-            let Some(block) = doc.block_mut(cur.block_id) else {
-                return;
-            };
-            let Some(children) = block_children_mut(block) else {
-                return;
-            };
-            let runs = inlines_to_runs(children);
-            let plain = flatten_runs(&runs);
-            let pos = clamp_char_boundary(&plain, cur.offset);
-            if pos >= plain.len() {
-                return;
-            }
-            let next = plain[pos..]
-                .char_indices()
-                .nth(1)
-                .map(|(i, _)| pos + i)
-                .unwrap_or(plain.len());
-            let updated = remove_range_from_runs(&runs, pos, next);
-            *children = runs_to_inlines(&updated);
-        });
+        self.apply(Command::DeleteForward);
     }
 
     pub fn move_up(&mut self, mode: ViewMode) {
-        let Some(cur) = self.cursor else { return };
-        let visible = self.visible_block_ids(mode);
-        if let Some(pos) = visible.iter().position(|&id| id == cur.block_id)
-            && pos > 0
-        {
-            self.focus_block(visible[pos - 1]);
-        }
+        self.apply(Command::MoveUp { mode });
     }
 
     pub fn move_down(&mut self, mode: ViewMode) {
-        let Some(cur) = self.cursor else { return };
-        let visible = self.visible_block_ids(mode);
-        if let Some(pos) = visible.iter().position(|&id| id == cur.block_id)
-            && pos + 1 < visible.len()
-        {
-            self.focus_block(visible[pos + 1]);
-        }
+        self.apply(Command::MoveDown { mode });
     }
 
-    fn visible_block_ids(&self, mode: ViewMode) -> Vec<NodeId> {
-        self.history
-            .current()
-            .blocks
-            .iter()
-            .filter(|b| match mode {
-                ViewMode::MindMap | ViewMode::Presentation => {
-                    matches!(b, BlockNode::Heading { .. })
-                }
-                _ => matches!(
-                    b,
-                    BlockNode::Heading { .. }
-                        | BlockNode::Paragraph { .. }
-                        | BlockNode::Blockquote { .. }
-                        | BlockNode::Aside { .. }
-                ),
-            })
-            .map(|b| b.id())
-            .collect()
-    }
-
-    fn delete_cross_block_selection(&mut self) -> bool {
-        let Some(cur) = self.cursor else { return false };
-        let Some(anchor) = self.selection_anchor else {
-            return false;
-        };
-        if anchor.block_id == cur.block_id {
-            return false;
-        }
-        let mut target_cursor = None;
-        let ok = self.history.apply(|doc| {
-            let Some(a_idx) = doc.index_of(anchor.block_id) else {
-                return false;
-            };
-            let Some(c_idx) = doc.index_of(cur.block_id) else {
-                return false;
-            };
-            let (start_cur, start_idx, end_cur, end_idx) = if a_idx < c_idx {
-                (anchor, a_idx, cur, c_idx)
-            } else {
-                (cur, c_idx, anchor, a_idx)
-            };
-            let mut merged_runs = block_children_slice(&doc.blocks[start_idx])
-                .map(|c| {
-                    let runs = inlines_to_runs(c);
-                    let len = runs.iter().map(|r| r.text.len()).sum::<usize>();
-                    remove_range_from_runs(&runs, start_cur.offset.min(len), len)
-                })
-                .unwrap_or_default();
-            if let Some(end_children) = block_children_slice(&doc.blocks[end_idx]) {
-                let end_runs = inlines_to_runs(end_children);
-                let tail_runs = remove_range_from_runs(&end_runs, 0, end_cur.offset);
-                merged_runs.extend(tail_runs);
-            }
-            if let Some(start_children) = block_children_mut(&mut doc.blocks[start_idx]) {
-                *start_children = runs_to_inlines(&merged_runs);
-            }
-            doc.blocks.drain(start_idx + 1..=end_idx);
-            target_cursor = Some(start_cur);
-            true
-        });
-        if ok {
-            self.cursor = target_cursor;
-            self.selection_anchor = None;
-            self.select_all_document = false;
-        }
-        ok
+    pub(crate) fn visible_block_ids(&self, mode: ViewMode) -> Vec<NodeId> {
+        visible_editable_block_ids(self.history.current(), mode)
     }
 
     pub fn insert_text(&mut self, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        self.delete_cross_block_selection();
-        let Some(cur) = self.cursor else { return };
-        let sel = self.selection_range();
-        let inserted_len = text.len();
-        let mut new_offset = cur.offset + inserted_len;
-
-        let ok = self.history.apply(|doc| {
-            let Some(block) = doc.block_mut(cur.block_id) else {
-                return false;
-            };
-            let Some(children) = block_children_mut(block) else {
-                return false;
-            };
-            let mut runs = inlines_to_runs(children);
-            if let Some((start, end)) = sel {
-                runs = remove_range_from_runs(&runs, start, end);
-                let style = style_at_offset(&runs, start);
-                runs = insert_into_runs(&runs, start, text, style);
-                new_offset = start + inserted_len;
-            } else {
-                let style = style_at_offset(&runs, cur.offset);
-                runs = insert_into_runs(&runs, cur.offset, text, style);
-                new_offset = cur.offset + inserted_len;
-            }
-            *children = runs_to_inlines(&runs);
-            true
+        self.apply(Command::InsertText {
+            text: text.to_string(),
         });
-
-        if ok {
-            self.cursor = Some(Cursor {
-                block_id: cur.block_id,
-                offset: new_offset,
-            });
-            self.selection_anchor = None;
-        }
     }
 
     /// Insert text while applying automatic regional micro-typography based on document language.
     pub fn insert_text_with_typo(&mut self, text: &str) {
-        let profile = TypoProfile::from_language_tag(&self.history.current().language);
-        if profile == TypoProfile::None
-            || self.selection_range().is_some()
-            || self
-                .selection_anchor
-                .zip(self.cursor)
-                .is_some_and(|(a, c)| a.block_id != c.block_id)
-        {
-            self.insert_text(text);
-            return;
-        }
-        let Some(cur) = self.cursor else { return };
-        let Some(plain) = self.active_block_text(cur.block_id) else {
-            self.insert_text(text);
-            return;
-        };
-        let pos = clamp_char_boundary(&plain, cur.offset);
-        let (erase_bytes, replacement) = apply_micro_typo(profile, &plain[..pos], text);
-        if erase_bytes == 0 {
-            self.insert_text(&replacement);
-            return;
-        }
-        let erase_start = clamp_char_boundary(&plain, pos.saturating_sub(erase_bytes));
-        self.selection_anchor = Some(Cursor {
-            block_id: cur.block_id,
-            offset: erase_start,
+        self.apply(Command::InsertTextWithTypo {
+            text: text.to_string(),
         });
-        self.cursor = Some(Cursor {
-            block_id: cur.block_id,
-            offset: pos,
-        });
-        self.insert_text(&replacement);
     }
 
     /// Expand an AutoText shortcut (e.g. `focus` or `/focus`) immediately before the caret (`F3`).
     pub fn trigger_autotext(&mut self, catalog: &AutoTextCatalog) -> bool {
-        let Some(cur) = self.cursor else {
-            return false;
-        };
-        let Some(plain) = self.active_block_text(cur.block_id) else {
-            return false;
-        };
-        let pos = clamp_char_boundary(&plain, cur.offset);
-        let before = &plain[..pos];
-        let token_start = before
-            .rfind(|c: char| c.is_whitespace())
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let token = &before[token_start..];
-        if token.is_empty() {
-            return false;
-        }
-
-        let mut expanded_id = None;
-        let ok = self.history.apply(|doc| {
-            let mut next_id = || doc.alloc_id();
-            let Some(new_blocks) = catalog.materialize(token, &mut next_id) else {
-                return false;
-            };
-            let Some(idx) = doc.index_of(cur.block_id) else {
-                return false;
-            };
-            let remaining_is_empty = token_start == 0 && pos == plain.len();
-            if let Some(first_new) = new_blocks.first() {
-                expanded_id = Some(first_new.id());
-            }
-
-            if remaining_is_empty {
-                doc.blocks.splice(idx..=idx, new_blocks);
-            } else {
-                if let Some(children) = block_children_mut(&mut doc.blocks[idx]) {
-                    let runs = inlines_to_runs(children);
-                    let updated = remove_range_from_runs(&runs, token_start, pos);
-                    *children = runs_to_inlines(&updated);
-                }
-                doc.blocks.splice(idx + 1..idx + 1, new_blocks);
-            }
-            true
-        });
-
-        if ok {
-            if let Some(id) = expanded_id {
-                self.focus_block(id);
-            }
-            self.selection_anchor = None;
-        }
-        ok
+        self.apply(Command::TriggerAutoText {
+            catalog: Arc::new(catalog.clone()),
+        }) == CommandOutcome::Applied
     }
 
     pub fn backspace(&mut self) {
-        if self.delete_cross_block_selection() {
-            return;
-        }
-        let Some(cur) = self.cursor else { return };
-        if let Some((start, end)) = self.selection_range() {
-            let ok = self.history.apply(|doc| {
-                let Some(block) = doc.block_mut(cur.block_id) else {
-                    return false;
-                };
-                let Some(children) = block_children_mut(block) else {
-                    return false;
-                };
-                let runs = inlines_to_runs(children);
-                let updated = remove_range_from_runs(&runs, start, end);
-                *children = runs_to_inlines(&updated);
-                true
-            });
-            if ok {
-                self.cursor = Some(Cursor {
-                    block_id: cur.block_id,
-                    offset: start,
-                });
-                self.selection_anchor = None;
-            }
-            return;
-        }
-
-        if cur.offset == 0 {
-            return;
-        }
-        let mut new_offset = cur.offset;
-        let ok = self.history.apply(|doc| {
-            let Some(block) = doc.block_mut(cur.block_id) else {
-                return false;
-            };
-            let Some(children) = block_children_mut(block) else {
-                return false;
-            };
-            let runs = inlines_to_runs(children);
-            let plain = flatten_runs(&runs);
-            let pos = clamp_char_boundary(&plain, cur.offset);
-            if pos == 0 {
-                return false;
-            }
-            let prev = plain[..pos]
-                .char_indices()
-                .next_back()
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-            let updated = remove_range_from_runs(&runs, prev, pos);
-            *children = runs_to_inlines(&updated);
-            new_offset = prev;
-            true
-        });
-        if ok {
-            self.cursor = Some(Cursor {
-                block_id: cur.block_id,
-                offset: new_offset,
-            });
-        }
+        self.apply(Command::Backspace);
     }
 
     pub fn split_block(&mut self) {
-        let Some(cur) = self.cursor else { return };
-        let sel = self.selection_range();
-        let new_id = self.history.apply(|doc| {
-            let Some(idx) = doc.index_of(cur.block_id) else {
-                return None;
-            };
-            let tail_inlines = {
-                let block = &mut doc.blocks[idx];
-                let children = block_children_mut(block)?;
-                let mut runs = inlines_to_runs(children);
-                let split_pos = if let Some((start, end)) = sel {
-                    runs = remove_range_from_runs(&runs, start, end);
-                    start
-                } else {
-                    cur.offset
-                };
-                let (head_runs, tail_runs) = split_runs_at(&runs, split_pos);
-                *children = runs_to_inlines(&head_runs);
-                runs_to_inlines(&tail_runs)
-            };
-            let new_id = doc.alloc_id();
-            doc.blocks.insert(
-                idx + 1,
-                BlockNode::Paragraph {
-                    id: new_id,
-                    children: tail_inlines,
-                    visibility: Visibility::All,
-                },
-            );
-            Some(new_id)
-        });
-        if let Some(id) = new_id {
-            self.cursor = Some(Cursor {
-                block_id: id,
-                offset: 0,
-            });
-            self.selection_anchor = None;
-        }
+        self.apply(Command::SplitBlock);
     }
 
     /// Toggle semantic `<strong>` on the active selection (or whole block if no selection).
     pub fn toggle_strong(&mut self) {
-        self.toggle_style(|s| &mut s.bold);
+        self.apply(Command::ToggleStrong);
     }
 
     /// Toggle semantic `<em>` on the active selection (or whole block if no selection).
     pub fn toggle_emphasis(&mut self) {
-        self.toggle_style(|s| &mut s.italic);
-    }
-
-    fn toggle_style<F>(&mut self, field: F)
-    where
-        F: Fn(&mut InlineStyle) -> &mut bool,
-    {
-        let Some(cur) = self.cursor else { return };
-        let sel = self.selection_range();
-        self.history.apply(|doc| {
-            let Some(block) = doc.block_mut(cur.block_id) else {
-                return;
-            };
-            let Some(children) = block_children_mut(block) else {
-                return;
-            };
-            let runs = inlines_to_runs(children);
-            let total_len = flatten_runs(&runs).len();
-            let (start, end) = sel.unwrap_or((0, total_len));
-            if start >= end {
-                return;
-            }
-            let updated = toggle_style_in_range(&runs, start, end, &field);
-            *children = runs_to_inlines(&updated);
-        });
+        self.apply(Command::ToggleEmphasis);
     }
 
     /// Convert the active block between Heading (`Some(1..=5)`) and Paragraph (`None`).
     pub fn set_active_block_heading(&mut self, level: Option<u8>) {
-        let Some(cur) = self.cursor else { return };
-        self.history.apply(|doc| {
-            let Some(block) = doc.block_mut(cur.block_id) else {
-                return;
-            };
-            let id = block.id();
-            let vis = block.visibility();
-            let children = match block {
-                BlockNode::Heading { children, .. }
-                | BlockNode::Paragraph { children, .. }
-                | BlockNode::Blockquote { children, .. } => std::mem::take(children),
-                _ => return,
-            };
-            let (note, collapsed, status) = match block {
-                BlockNode::Heading {
-                    note,
-                    collapsed,
-                    status,
-                    ..
-                } => (note.take(), *collapsed, *status),
-                _ => (None, false, None),
-            };
-            *block = match level {
-                Some(lvl) => BlockNode::Heading {
-                    id,
-                    level: lvl.clamp(1, 5),
-                    children,
-                    note,
-                    collapsed,
-                    status,
-                    visibility: vis,
-                },
-                None => BlockNode::Paragraph {
-                    id,
-                    children,
-                    visibility: vis,
-                },
-            };
-        });
+        self.apply(Command::SetActiveBlockHeading { level });
+    }
+
+    /// Toggle the active block between List (`ordered` or bullet) and Paragraph(s).
+    pub fn toggle_list(&mut self, ordered: bool) {
+        self.apply(Command::ToggleList { ordered });
+    }
+
+    /// Insert a `ThematicBreak` (`<hr />`) after the active block.
+    pub fn insert_thematic_break(&mut self) -> Option<NodeId> {
+        if self.apply(Command::InsertThematicBreak) == CommandOutcome::Applied {
+            self.cursor().map(|c| c.block_id)
+        } else {
+            None
+        }
     }
 
     /// Return the currently selected plain text (intra-block, multi-block, or `Ctrl+A`),
     /// or the active block's plain text if no selection is active.
     pub fn copy_text(&self) -> Option<String> {
-        let is_cross_block = self
-            .selection_anchor
-            .zip(self.cursor)
-            .is_some_and(|(a, c)| a.block_id != c.block_id);
-        if self.select_all_document || is_cross_block {
-            let parts: Vec<String> = self
-                .history
-                .current()
+        if self.selection.is_cross_block() {
+            let doc = self.history.current();
+            let parts: Vec<String> = doc
                 .blocks
                 .iter()
                 .filter_map(|b| {
@@ -895,7 +327,7 @@ impl EditorState {
                 .collect();
             return Some(parts.join("\n\n"));
         }
-        let cur = self.cursor?;
+        let cur = self.cursor()?;
         let text = self.active_block_text(cur.block_id)?;
         if let Some((start, end)) = self.selection_range() {
             let s = clamp_char_boundary(&text, start);
@@ -907,43 +339,19 @@ impl EditorState {
     }
 
     pub fn active_block_plain_text(&self) -> Option<String> {
-        let cur = self.cursor?;
+        let cur = self.cursor()?;
         self.active_block_text(cur.block_id)
     }
 
     pub fn undo(&mut self) -> bool {
-        let ok = self.history.undo();
-        if ok {
-            self.selection_anchor = None;
-            self.clamp_cursor();
-        }
-        ok
+        self.apply(Command::Undo) == CommandOutcome::Applied
     }
 
     pub fn redo(&mut self) -> bool {
-        let ok = self.history.redo();
-        if ok {
-            self.selection_anchor = None;
-            self.clamp_cursor();
-        }
-        ok
+        self.apply(Command::Redo) == CommandOutcome::Applied
     }
 
-    fn clamp_cursor(&mut self) {
-        if let Some(mut cur) = self.cursor {
-            if let Some(text) = self.active_block_text(cur.block_id) {
-                cur.offset = clamp_char_boundary(&text, cur.offset);
-                self.cursor = Some(cur);
-            } else {
-                self.cursor = self.history.current().blocks.first().map(|b| Cursor {
-                    block_id: b.id(),
-                    offset: 0,
-                });
-            }
-        }
-    }
-
-    fn active_block_text(&self, id: NodeId) -> Option<String> {
+    pub(crate) fn active_block_text(&self, id: NodeId) -> Option<String> {
         self.history
             .current()
             .blocks
@@ -967,8 +375,8 @@ impl EditorState {
         );
         if mode == ViewMode::MindMap {
             let outline = doc.mindmap_outline();
-            let active_id = self.cursor.map(|c| c.block_id);
-            let caret_offset = self.cursor.map(|c| c.offset);
+            let active_id = self.cursor().map(|c| c.block_id);
+            let caret_offset = self.cursor().map(|c| c.offset);
             out.push_str(&render_mindmap_tree_html(
                 &outline,
                 active_id,
@@ -983,6 +391,7 @@ impl EditorState {
                 &slides,
                 0,
                 ScreenRatio::Desktop16x9,
+                doc.presentation,
                 true,
             ));
             return out;
@@ -990,9 +399,6 @@ impl EditorState {
 
         for block in &doc.blocks {
             self.render_interactive_block(&mut out, mode, block);
-        }
-        if mode == ViewMode::MindMap {
-            out.push_str("</section>\n");
         }
         out
     }
@@ -1050,9 +456,12 @@ impl EditorState {
     }
 
     fn render_interactive_block(&self, out: &mut String, mode: ViewMode, block: &BlockNode) {
-        let is_active = self.cursor.is_some_and(|c| c.block_id == block.id());
+        if !is_block_visible_in_mode(block, mode) {
+            return;
+        }
+        let is_active = self.cursor().is_some_and(|c| c.block_id == block.id());
         let caret_offset = if is_active {
-            self.cursor.map(|c| c.offset)
+            self.cursor().map(|c| c.offset)
         } else {
             None
         };
@@ -1072,7 +481,8 @@ impl EditorState {
                 },
             ) => {
                 let lvl = (*level).clamp(1, 5);
-                let content = render_inlines_interactive(children, caret_offset, sel);
+                let misspelled = self.spell_ranges_for(children);
+                let content = render_inlines_interactive(children, caret_offset, sel, &misspelled);
                 out.push_str(&format!(
                     "<h{lvl} id=\"odv-{}\" class=\"odv-block{active_cls}\">{content}</h{lvl}>\n",
                     id.0
@@ -1085,27 +495,69 @@ impl EditorState {
                 }
             }
             (ViewMode::Presentation, _) => {}
-            (_, BlockNode::Heading { id, level, children, .. }) => {
+            (
+                _,
+                BlockNode::Heading {
+                    id,
+                    level,
+                    children,
+                    ..
+                },
+            ) => {
                 let lvl = (*level).clamp(1, 5);
-                let content = render_inlines_interactive(children, caret_offset, sel);
+                let misspelled = self.spell_ranges_for(children);
+                let content = render_inlines_interactive(children, caret_offset, sel, &misspelled);
                 out.push_str(&format!(
                     "<h{lvl} id=\"odv-{}\" class=\"odv-block{active_cls}\">{content}</h{lvl}>\n",
                     id.0
                 ));
             }
             (_, BlockNode::Paragraph { id, children, .. }) => {
-                let content = render_inlines_interactive(children, caret_offset, sel);
+                let misspelled = self.spell_ranges_for(children);
+                let content = render_inlines_interactive(children, caret_offset, sel, &misspelled);
                 out.push_str(&format!(
                     "<p id=\"odv-{}\" class=\"odv-block{active_cls}\">{content}</p>\n",
                     id.0
                 ));
             }
             (_, BlockNode::Blockquote { id, children, .. }) => {
-                let content = render_inlines_interactive(children, caret_offset, sel);
+                let misspelled = self.spell_ranges_for(children);
+                let content = render_inlines_interactive(children, caret_offset, sel, &misspelled);
                 out.push_str(&format!(
                     "<blockquote id=\"odv-{}\" class=\"odv-block{active_cls}\">{content}</blockquote>\n",
                     id.0
                 ));
+            }
+            (
+                _,
+                BlockNode::List {
+                    id, ordered, items, ..
+                },
+            ) => {
+                let tag = if *ordered { "ol" } else { "ul" };
+                let ranges = list_item_ranges(items);
+                out.push_str(&format!(
+                    "<{tag} id=\"odv-{}\" class=\"odv-block{active_cls}\">\n",
+                    id.0
+                ));
+                for (i, item) in items.iter().enumerate() {
+                    let (item_start, item_end) = ranges[i];
+                    let local_caret = caret_offset
+                        .filter(|&c| c >= item_start && c <= item_end)
+                        .map(|c| c - item_start);
+                    let local_sel = sel.and_then(|(s, e)| {
+                        let ls = s.max(item_start);
+                        let le = e.min(item_end);
+                        (ls < le).then_some((ls - item_start, le - item_start))
+                    });
+                    let misspelled = self.spell_ranges_for(item);
+                    let content =
+                        render_inlines_interactive(item, local_caret, local_sel, &misspelled);
+                    out.push_str(&format!(
+                        "<li data-item-offset=\"{item_start}\">{content}</li>\n"
+                    ));
+                }
+                out.push_str(&format!("</{tag}>\n"));
             }
             (
                 _,
@@ -1117,7 +569,8 @@ impl EditorState {
                     ..
                 },
             ) => {
-                let content = render_inlines_interactive(children, caret_offset, sel);
+                let misspelled = self.spell_ranges_for(children);
+                let content = render_inlines_interactive(children, caret_offset, sel, &misspelled);
                 out.push_str(&format!(
                     "<aside id=\"odv-{}\" class=\"{} odv-block{active_cls}\"><h4>{}</h4><p>{content}</p></aside>\n",
                     id.0,
@@ -1125,7 +578,100 @@ impl EditorState {
                     escape_html(title)
                 ));
             }
-            _ => {}
+            (
+                _,
+                BlockNode::Media {
+                    id,
+                    media_id,
+                    alt,
+                    paper_url,
+                    ..
+                },
+            ) => {
+                let link = paper_url
+                    .as_deref()
+                    .filter(|u| !u.trim().is_empty())
+                    .map(|u| {
+                        format!(
+                            " <span class=\"media-paper-link\">{}</span>",
+                            escape_html(u)
+                        )
+                    })
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "<figure id=\"odv-{}\" class=\"odv-media odv-block{active_cls}\"><img src=\"medias/{}.avif\" alt=\"{}\" /><figcaption>{}{}</figcaption></figure>\n",
+                    id.0,
+                    escape_html(media_id),
+                    escape_html(alt),
+                    escape_html(alt),
+                    link
+                ));
+            }
+            (_, BlockNode::Calc { id, model, .. }) => {
+                let table = crate::model::calc::project_table(model, &model.default_view);
+                let table_html = crate::model::calc::render_calc_table_html(&table, false, false);
+                out.push_str(&format!(
+                    "<div id=\"odv-{}\" class=\"odv-calc odv-block{active_cls}\">{table_html}</div>\n",
+                    id.0
+                ));
+            }
+            (
+                _,
+                BlockNode::Table {
+                    id,
+                    title,
+                    headers,
+                    rows,
+                    ..
+                },
+            ) => {
+                let table_html = crate::model::lists::render_semantic_table_html(
+                    title.as_deref(),
+                    headers,
+                    rows,
+                );
+                out.push_str(&format!(
+                    "<div id=\"odv-{}\" class=\"odv-table odv-block{active_cls}\">{table_html}</div>\n",
+                    id.0
+                ));
+            }
+            (_, BlockNode::StructuredList { id, list, .. }) => {
+                let projected = crate::model::lists::project_list(list, None);
+                let html = crate::model::lists::render_list_table_html(&projected, false);
+                out.push_str(&format!(
+                    "<div id=\"odv-{}\" class=\"odv-list-block odv-block{active_cls}\">{html}</div>\n",
+                    id.0
+                ));
+            }
+            (_, BlockNode::ThematicBreak { id }) => {
+                let sel_cls = if self
+                    .selection
+                    .is_block_in_span(self.history.current(), *id, mode)
+                {
+                    " odv-selected-block"
+                } else {
+                    ""
+                };
+                out.push_str(&format!(
+                    "<hr id=\"odv-{}\" class=\"odv-block odv-thematic-break{active_cls}{sel_cls}\" />\n",
+                    id.0
+                ));
+            }
+            (view_mode, BlockNode::PageBreak { id, target }) => match (view_mode, target) {
+                (ViewMode::Document, BreakTarget::Print) => {
+                    out.push_str(&format!(
+                        "<hr id=\"odv-{}\" class=\"page-break\" />\n",
+                        id.0
+                    ));
+                }
+                (ViewMode::Presentation, BreakTarget::Screen) => {
+                    out.push_str(&format!(
+                        "<hr id=\"odv-{}\" class=\"screen-break\" />\n",
+                        id.0
+                    ));
+                }
+                _ => {}
+            },
         }
     }
 
@@ -1138,7 +684,8 @@ impl EditorState {
         title_label: &str,
         hint_label: &str,
     ) -> String {
-        let slides = build_slides(self.history.current());
+        let doc = self.history.current();
+        let slides = build_slides(doc);
         let mut out = format!(
             "<header class=\"odv-toolbar\">{} — {}</header>\n",
             escape_html(title_label),
@@ -1148,48 +695,14 @@ impl EditorState {
             &slides,
             slide_index,
             ratio,
+            doc.presentation,
             show_presenter_notes,
         ));
         out
     }
 }
 
-fn block_children_slice(block: &BlockNode) -> Option<&[InlineNode]> {
-    match block {
-        BlockNode::Heading { children, .. }
-        | BlockNode::Paragraph { children, .. }
-        | BlockNode::Blockquote { children, .. }
-        | BlockNode::Aside { children, .. } => Some(children),
-        _ => None,
-    }
-}
-
-fn block_children_mut(block: &mut BlockNode) -> Option<&mut Vec<InlineNode>> {
-    match block {
-        BlockNode::Heading { children, .. }
-        | BlockNode::Paragraph { children, .. }
-        | BlockNode::Blockquote { children, .. }
-        | BlockNode::Aside { children, .. } => Some(children),
-        _ => None,
-    }
-}
-
-fn block_plain_text(block: &BlockNode) -> Option<String> {
-    let children = match block {
-        BlockNode::Heading { children, .. }
-        | BlockNode::Paragraph { children, .. }
-        | BlockNode::Blockquote { children, .. }
-        | BlockNode::Aside { children, .. } => children,
-        _ => return None,
-    };
-    Some(flatten_runs(&inlines_to_runs(children)))
-}
-
-fn block_plain_len(block: &BlockNode) -> usize {
-    block_plain_text(block).map(|s| s.len()).unwrap_or(0)
-}
-
-fn inlines_to_runs(nodes: &[InlineNode]) -> Vec<StyledRun> {
+pub(crate) fn inlines_to_runs(nodes: &[InlineNode]) -> Vec<StyledRun> {
     let mut out = Vec::new();
     collect_runs(nodes, InlineStyle::default(), &mut out);
     normalize_runs(out)
@@ -1247,7 +760,7 @@ fn normalize_runs(runs: Vec<StyledRun>) -> Vec<StyledRun> {
     out
 }
 
-fn runs_to_inlines(runs: &[StyledRun]) -> Vec<InlineNode> {
+pub(crate) fn runs_to_inlines(runs: &[StyledRun]) -> Vec<InlineNode> {
     if runs.is_empty() {
         return vec![InlineNode::Text {
             text: String::new(),
@@ -1279,7 +792,7 @@ fn runs_to_inlines(runs: &[StyledRun]) -> Vec<InlineNode> {
         .collect()
 }
 
-fn flatten_runs(runs: &[StyledRun]) -> String {
+pub(crate) fn flatten_runs(runs: &[StyledRun]) -> String {
     let mut s = String::new();
     for r in runs {
         s.push_str(&r.text);
@@ -1287,7 +800,7 @@ fn flatten_runs(runs: &[StyledRun]) -> String {
     s
 }
 
-fn style_at_offset(runs: &[StyledRun], offset: usize) -> InlineStyle {
+pub(crate) fn style_at_offset(runs: &[StyledRun], offset: usize) -> InlineStyle {
     let mut pos = 0;
     for r in runs {
         let end = pos + r.text.len();
@@ -1299,7 +812,7 @@ fn style_at_offset(runs: &[StyledRun], offset: usize) -> InlineStyle {
     runs.last().map(|r| r.style).unwrap_or_default()
 }
 
-fn insert_into_runs(
+pub(crate) fn insert_into_runs(
     runs: &[StyledRun],
     offset: usize,
     text: &str,
@@ -1314,7 +827,11 @@ fn insert_into_runs(
     normalize_runs(head)
 }
 
-fn remove_range_from_runs(runs: &[StyledRun], start: usize, end: usize) -> Vec<StyledRun> {
+pub(crate) fn remove_range_from_runs(
+    runs: &[StyledRun],
+    start: usize,
+    end: usize,
+) -> Vec<StyledRun> {
     if start >= end {
         return runs.to_vec();
     }
@@ -1325,7 +842,7 @@ fn remove_range_from_runs(runs: &[StyledRun], start: usize, end: usize) -> Vec<S
     normalize_runs(out)
 }
 
-fn split_runs_at(runs: &[StyledRun], offset: usize) -> (Vec<StyledRun>, Vec<StyledRun>) {
+pub(crate) fn split_runs_at(runs: &[StyledRun], offset: usize) -> (Vec<StyledRun>, Vec<StyledRun>) {
     let plain = flatten_runs(runs);
     let target = clamp_char_boundary(&plain, offset);
     let mut head = Vec::new();
@@ -1359,7 +876,7 @@ fn split_runs_at(runs: &[StyledRun], offset: usize) -> (Vec<StyledRun>, Vec<Styl
     (normalize_runs(head), normalize_runs(tail))
 }
 
-fn toggle_style_in_range<F>(
+pub(crate) fn toggle_style_in_range<F>(
     runs: &[StyledRun],
     start: usize,
     end: usize,
@@ -1387,18 +904,11 @@ where
     normalize_runs(out)
 }
 
-fn clamp_char_boundary(s: &str, offset: usize) -> usize {
-    let mut pos = offset.min(s.len());
-    while pos > 0 && !s.is_char_boundary(pos) {
-        pos -= 1;
-    }
-    pos
-}
-
 fn render_inlines_interactive(
     nodes: &[InlineNode],
     caret: Option<usize>,
     selection: Option<(usize, usize)>,
+    misspelled: &[(usize, usize)],
 ) -> String {
     let runs = inlines_to_runs(nodes);
     let total_len = flatten_runs(&runs).len();
@@ -1431,6 +941,14 @@ fn render_inlines_interactive(
                 cuts.push(clamp_char_boundary(&r.text, e - run_start));
             }
         }
+        for &(ms, me) in misspelled {
+            if ms > run_start && ms < run_end {
+                cuts.push(clamp_char_boundary(&r.text, ms - run_start));
+            }
+            if me > run_start && me < run_end {
+                cuts.push(clamp_char_boundary(&r.text, me - run_start));
+            }
+        }
         cuts.sort_unstable();
         cuts.dedup();
 
@@ -1438,6 +956,7 @@ fn render_inlines_interactive(
             let a = win[0];
             let b = win[1];
             let global_a = run_start + a;
+            let global_b = run_start + b;
             if caret_pos == Some(global_a) && a == b {
                 continue;
             }
@@ -1445,8 +964,14 @@ fn render_inlines_interactive(
                 out.push_str("<mark class=\"odv-caret\">|</mark>");
             }
             let slice = escape_html(&r.text[a..b]);
-            let in_sel = selection.is_some_and(|(s, e)| global_a >= s && (run_start + b) <= e);
+            let in_sel = selection.is_some_and(|(s, e)| global_a >= s && global_b <= e);
+            let is_misspelled = misspelled
+                .iter()
+                .any(|&(ms, me)| global_a >= ms && global_b <= me);
             let mut html = wrap_style(&slice, r.style);
+            if is_misspelled {
+                html = format!("<u class=\"odv-misspelled\">{html}</u>");
+            }
             if in_sel {
                 html = format!("<mark class=\"odv-selection\">{html}</mark>");
             }
@@ -1481,6 +1006,7 @@ fn wrap_style(escaped_text: &str, style: InlineStyle) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::Visibility;
 
     #[test]
     fn contract_editor_typing_split_bold_and_undo() {
@@ -1579,7 +1105,7 @@ mod tests {
         editor.focus_block(p_id);
 
         editor.move_home(false);
-        assert_eq!(editor.cursor.unwrap().offset, 0);
+        assert_eq!(editor.cursor().unwrap().offset, 0);
 
         editor.move_word_right(true);
         assert_eq!(editor.copy_text().as_deref(), Some("Alpha "));
@@ -1682,5 +1208,115 @@ mod tests {
             editor.active_block_plain_text().as_deref(),
             Some("Bon entier")
         );
+    }
+
+    #[test]
+    fn contract_dirty_flag_tracks_edits_undo_and_atomic_save() {
+        let mut doc = DocumentAst::new("Dirty Contract", "en");
+        doc.push_paragraph("Hello", Visibility::All);
+        let mut editor = EditorState::new(doc);
+
+        assert!(!editor.is_dirty());
+
+        editor.insert_text(" world");
+        assert!(editor.is_dirty());
+
+        assert!(editor.undo());
+        assert!(!editor.is_dirty());
+
+        assert!(editor.redo());
+        assert!(editor.is_dirty());
+
+        let test_dir =
+            std::env::temp_dir().join(format!("odv_editor_dirty_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&test_dir);
+        std::fs::create_dir_all(&test_dir).unwrap();
+        let target = test_dir.join("saved.odv");
+
+        editor
+            .save_odv(&target)
+            .expect("save_odv must succeed atomically");
+        assert!(!editor.is_dirty());
+
+        let loaded = crate::format::OdvPackage::load_from_file(&target).unwrap();
+        assert_eq!(&loaded.document, editor.document());
+
+        editor.insert_text("!");
+        assert!(editor.is_dirty());
+
+        let _ = std::fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn contract_spellchecker_highlights_misspelled_words_without_mutating_ast() {
+        let aff = "SET UTF-8\n";
+        let dic = "3\nbonjour\nmonde\nvalide\n";
+        let checker = Arc::new(SpellChecker::from_aff_dic(aff, dic).unwrap());
+
+        let mut doc = DocumentAst::new("Spell Contract", "fr");
+        let p_id = doc.push_paragraph("bonjour erreurxyz monde", Visibility::All);
+        let mut editor = EditorState::new(doc.clone());
+        editor.set_spell_checker(Some(checker));
+
+        assert!(editor.is_spell_check_active());
+        assert_eq!(
+            editor.spell_errors_in_block(p_id),
+            vec![(8, "erreurxyz".to_string())]
+        );
+
+        let html = editor.render_document_inner_html(PaperFormat::A4, "Doc", "F7");
+        assert!(html.contains("<u class=\"odv-misspelled\">erreurxyz</u>"));
+        assert!(!html.contains("<u class=\"odv-misspelled\">bonjour</u>"));
+        assert!(!editor.is_dirty());
+        assert_eq!(editor.document(), &doc);
+
+        assert!(!editor.toggle_spell_check());
+        let html_off = editor.render_document_inner_html(PaperFormat::A4, "Doc", "F7");
+        assert!(!html_off.contains("odv-misspelled"));
+
+        assert!(editor.toggle_spell_check());
+        editor.set_cursor_at(p_id, 8, false);
+        editor.select_word_at(p_id, 10);
+        editor.insert_text("valide");
+        let html_fixed = editor.render_document_inner_html(PaperFormat::A4, "Doc", "F7");
+        assert!(!html_fixed.contains("odv-misspelled"));
+    }
+
+    #[test]
+    fn contract_list_and_thematic_break_interactive_rendering() {
+        let mut doc = DocumentAst::new("Orphans", "fr");
+        let ul_id = doc.push_list(false, vec!["Alpha".into(), "Beta".into()], Visibility::All);
+        let hr_id = doc.push_thematic_break();
+        let ol_id = doc.push_list(true, vec!["Un".into(), "Deux".into()], Visibility::All);
+
+        let mut editor = EditorState::new(doc);
+        editor.set_cursor_at(ul_id, 6 + 2, false); // inside "Beta" at offset 2
+        editor.set_cursor_at(ul_id, 6 + 4, true); // select "ta"
+
+        let doc_html = editor.render_document_inner_html(PaperFormat::A4, "Doc", "F2");
+        assert!(doc_html.contains(&format!(
+            "<ul id=\"odv-{}\" class=\"odv-block odv-active-block\">",
+            ul_id.0
+        )));
+        assert!(doc_html.contains("<li data-item-offset=\"0\">Alpha</li>"));
+        assert!(doc_html.contains("<li data-item-offset=\"6\">Be<mark class=\"odv-selection\">ta</mark><mark class=\"odv-caret\">|</mark></li>"));
+        assert!(doc_html.contains(&format!(
+            "<hr id=\"odv-{}\" class=\"odv-block odv-thematic-break\" />",
+            hr_id.0
+        )));
+        assert!(doc_html.contains(&format!("<ol id=\"odv-{}\" class=\"odv-block\">", ol_id.0)));
+
+        // Active ThematicBreak
+        editor.focus_block(hr_id);
+        let main_html = editor.render_main_inner_html(ViewMode::Document, "Doc", "F2");
+        assert!(main_html.contains(&format!(
+            "<hr id=\"odv-{}\" class=\"odv-block odv-thematic-break odv-active-block\" />",
+            hr_id.0
+        )));
+
+        // Selected ThematicBreak inside Ctrl+A span
+        editor.select_all_doc();
+        let sel_html = editor.render_document_inner_html(PaperFormat::A4, "Doc", "F2");
+        assert!(sel_html.contains("odv-selected-block"));
     }
 }

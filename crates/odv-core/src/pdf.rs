@@ -1,7 +1,19 @@
-use crate::ast::{BlockNode, DocumentAst};
-use crate::document_view::{PaperFormat, paginate_document, plain_inlines};
-use crate::presentation::{ScreenRatio, build_slides};
+use crate::ast::DocumentAst;
+use crate::document_view::{PaperFormat, paginate_document};
+use crate::format::OdvPackage;
+use crate::layout::afm::{PdfFont, encode_winansi, wrap_text_afm};
+use crate::layout::{
+    DL_WINDOW_CLEARANCE_PT, DL_WINDOW_LINE_HEIGHT_PT, DL_WINDOW_X_PT, DL_WINDOW_Y_FROM_TOP_PT,
+    FOOTER_Y_FROM_BOTTOM_PT, HEADER_Y_FROM_TOP_PT, MeasuredLineKind, PAGE_MARGIN_X_PT,
+    TOP_CONTENT_OFFSET_PT, layout_block_for_lang,
+};
+use crate::media::{
+    avif_entry_name, build_qr_matrix, decode_avif_to_png, decode_png_to_rgb8, is_valid_png,
+    png_fallback_entry_name, validate_media_id,
+};
+use crate::presentation::{ScreenRatio, SlideBlock, build_slides};
 use pdf_writer::{Content, Finish, Name, Pdf, Rect, Ref};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PdfFormat {
@@ -128,7 +140,7 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
             ScreenRatio::Desktop16x9 => 28.0,
             ScreenRatio::MobilePortrait => 22.0,
         };
-        for line in wrap_text(&slide.title, max_text_w, title_size) {
+        for line in wrap_text_afm(&slide.title, max_text_w, PdfFont::HelveticaBold, title_size) {
             if cursor_y < margin + inner_pad {
                 break;
             }
@@ -151,7 +163,7 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
             ScreenRatio::MobilePortrait => 14.5,
         };
         for kp in &slide.keypoints {
-            for line in wrap_text(kp, max_text_w, kp_size) {
+            for line in wrap_text_afm(kp, max_text_w, PdfFont::Helvetica, kp_size) {
                 if cursor_y < margin + inner_pad {
                     break;
                 }
@@ -187,8 +199,17 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
                 Some(n) => format!("{marker} {text} ({n})"),
                 None => format!("{marker} {text}"),
             };
-            let font_name = if *lvl <= 3 { Name(b"F2") } else { Name(b"F1") };
-            for line in wrap_text(&bullet, (max_text_w - indent).max(80.0), item_size) {
+            let (font_name, afm_font) = if *lvl <= 3 {
+                (Name(b"F2"), PdfFont::HelveticaBold)
+            } else {
+                (Name(b"F1"), PdfFont::Helvetica)
+            };
+            for line in wrap_text_afm(
+                &bullet,
+                (max_text_w - indent).max(80.0),
+                afm_font,
+                item_size,
+            ) {
                 if cursor_y < margin + inner_pad {
                     break;
                 }
@@ -206,6 +227,178 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
             cursor_y -= (3.0 - depth).max(1.0);
         }
 
+        // Lists (bulleted or numbered)
+        for list in &slide.lists {
+            cursor_y -= 4.0;
+            for (item_idx, item) in list.items.iter().enumerate() {
+                let marker = if list.ordered {
+                    format!("{}.", item_idx + 1)
+                } else {
+                    "•".to_string()
+                };
+                let text = format!("{marker} {item}");
+                let indent = 8.0_f32;
+                for line in wrap_text_afm(
+                    &text,
+                    (max_text_w - indent).max(80.0),
+                    PdfFont::Helvetica,
+                    base_item_size,
+                ) {
+                    if cursor_y < margin + inner_pad {
+                        break;
+                    }
+                    draw_text_line(
+                        &mut content,
+                        Name(b"F1"),
+                        base_item_size,
+                        text_x + indent,
+                        cursor_y,
+                        (0.93, 0.95, 0.97),
+                        &line,
+                    );
+                    cursor_y -= base_item_size * 1.35;
+                }
+            }
+        }
+
+        // Slide blocks (Blockquote, OnlySlide Paragraph / Aside)
+        for blk in &slide.slide_blocks {
+            cursor_y -= 6.0;
+            match blk {
+                SlideBlock::Paragraph(text) => {
+                    for line in wrap_text_afm(text, max_text_w, PdfFont::Helvetica, kp_size) {
+                        if cursor_y < margin + inner_pad {
+                            break;
+                        }
+                        draw_text_line(
+                            &mut content,
+                            Name(b"F1"),
+                            kp_size,
+                            text_x,
+                            cursor_y,
+                            (0.95, 0.97, 0.99),
+                            &line,
+                        );
+                        cursor_y -= kp_size * 1.35;
+                    }
+                }
+                SlideBlock::Blockquote(text) => {
+                    let indent = 14.0_f32;
+                    let lines = wrap_text_afm(
+                        text,
+                        (max_text_w - indent).max(80.0),
+                        PdfFont::Helvetica,
+                        kp_size,
+                    );
+                    let quote_top = cursor_y + kp_size * 0.85;
+                    let mut drawn = 0_usize;
+                    for line in &lines {
+                        if cursor_y < margin + inner_pad {
+                            break;
+                        }
+                        draw_text_line(
+                            &mut content,
+                            Name(b"F1"),
+                            kp_size,
+                            text_x + indent,
+                            cursor_y,
+                            (0.85, 0.92, 0.98),
+                            line,
+                        );
+                        cursor_y -= kp_size * 1.35;
+                        drawn += 1;
+                    }
+                    if drawn > 0 {
+                        let quote_bottom = cursor_y + kp_size * 0.4;
+                        content.save_state();
+                        content.set_stroke_rgb(0.220, 0.741, 0.973);
+                        content.set_line_width(3.0);
+                        content.move_to(text_x + 4.0, quote_top);
+                        content.line_to(text_x + 4.0, quote_bottom);
+                        content.stroke();
+                        content.restore_state();
+                    }
+                }
+                SlideBlock::Aside { title, body } => {
+                    if !title.is_empty() && cursor_y >= margin + inner_pad {
+                        for line in
+                            wrap_text_afm(title, max_text_w, PdfFont::HelveticaBold, base_item_size)
+                        {
+                            if cursor_y < margin + inner_pad {
+                                break;
+                            }
+                            draw_text_line(
+                                &mut content,
+                                Name(b"F2"),
+                                base_item_size,
+                                text_x,
+                                cursor_y,
+                                (0.220, 0.741, 0.973),
+                                &line,
+                            );
+                            cursor_y -= base_item_size * 1.3;
+                        }
+                    }
+                    for line in wrap_text_afm(body, max_text_w, PdfFont::Helvetica, base_item_size)
+                    {
+                        if cursor_y < margin + inner_pad {
+                            break;
+                        }
+                        draw_text_line(
+                            &mut content,
+                            Name(b"F1"),
+                            base_item_size,
+                            text_x,
+                            cursor_y,
+                            (0.93, 0.95, 0.97),
+                            &line,
+                        );
+                        cursor_y -= base_item_size * 1.3;
+                    }
+                }
+                SlideBlock::CalcTable {
+                    title,
+                    plain_summary,
+                    ..
+                }
+                | SlideBlock::SemanticTable {
+                    title,
+                    plain_summary,
+                    ..
+                }
+                | SlideBlock::StructuredList {
+                    title,
+                    plain_summary,
+                    ..
+                } => {
+                    let body = if plain_summary.trim().is_empty() {
+                        title.as_str()
+                    } else {
+                        plain_summary.as_str()
+                    };
+                    for raw_line in body.lines() {
+                        for line in
+                            wrap_text_afm(raw_line, max_text_w, PdfFont::Helvetica, base_item_size)
+                        {
+                            if cursor_y < margin + inner_pad {
+                                break;
+                            }
+                            draw_text_line(
+                                &mut content,
+                                Name(b"F1"),
+                                base_item_size,
+                                text_x,
+                                cursor_y,
+                                (0.93, 0.95, 0.97),
+                                &line,
+                            );
+                            cursor_y -= base_item_size * 1.3;
+                        }
+                    }
+                }
+            }
+        }
+
         pdf.stream(content_id, &content.finish());
     }
 
@@ -219,6 +412,21 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
 /// Export a paginated printable PDF (`A4` or `Letter`), including headers, footers (`Page X / N`),
 /// `OnlyPrint` blocks, and DL envelope window positioning on page 1.
 pub fn export_document_pdf(doc: &DocumentAst, paper: PaperFormat) -> Vec<u8> {
+    export_document_pdf_with_medias(doc, paper, &BTreeMap::new())
+}
+
+/// Export an `OdvPackage` (document AST + `medias/` AVIF/PNG assets) as a printable PDF.
+pub fn export_odv_package_to_pdf(pkg: &OdvPackage, paper: PaperFormat) -> Vec<u8> {
+    export_document_pdf_with_medias(&pkg.document, paper, &pkg.medias)
+}
+
+/// Export a paginated printable PDF (`A4` or `Letter`) with static PNG fallback embedding and
+/// QR code / paper link rendering for `BlockNode::Media`.
+pub fn export_document_pdf_with_medias(
+    doc: &DocumentAst,
+    paper: PaperFormat,
+    medias: &BTreeMap<String, Vec<u8>>,
+) -> Vec<u8> {
     let (page_w, page_h) = paper.dimensions_pt();
     let pages = paginate_document(doc, paper);
     let total = pages.len();
@@ -239,8 +447,8 @@ pub fn export_document_pdf(doc: &DocumentAst, paper: PaperFormat) -> Vec<u8> {
 
     let mut next_id = 5_i32;
     let mut page_ids = Vec::with_capacity(total);
-    let margin = 56.7_f32; // ~20 mm
-    let max_text_w = page_w - 2.0 * margin;
+    let margin = PAGE_MARGIN_X_PT;
+    let content_top_y = page_h - TOP_CONTENT_OFFSET_PT;
 
     for printed in &pages {
         let page_id = Ref::new(next_id);
@@ -248,19 +456,8 @@ pub fn export_document_pdf(doc: &DocumentAst, paper: PaperFormat) -> Vec<u8> {
         next_id += 2;
         page_ids.push(page_id);
 
-        let mut page = pdf.page(page_id);
-        page.media_box(Rect::new(0.0, 0.0, page_w, page_h));
-        page.parent(page_tree_id);
-        page.contents(content_id);
-        {
-            let mut resources = page.resources();
-            let mut fonts = resources.fonts();
-            fonts.pair(Name(b"F1"), font_regular_id);
-            fonts.pair(Name(b"F2"), font_bold_id);
-        }
-        page.finish();
-
         let mut content = Content::new();
+        let mut page_xobjects: Vec<(String, Ref)> = Vec::new();
 
         // Running header
         draw_text_line(
@@ -268,138 +465,158 @@ pub fn export_document_pdf(doc: &DocumentAst, paper: PaperFormat) -> Vec<u8> {
             Name(b"F1"),
             9.0,
             margin,
-            page_h - 32.0,
+            page_h - HEADER_Y_FROM_TOP_PT,
             (0.42, 0.45, 0.50),
             &doc.title,
         );
 
-        let mut cursor_y = page_h - margin - 10.0;
+        let mut cursor_y = content_top_y;
 
         // DL window envelope address block (105 mm from left, 48 mm from top) on page 1
         if let Some(addr) = &printed.dl_window_address {
-            let win_x = 297.6_f32; // ~105 mm
-            let mut win_y = page_h - 136.0_f32; // ~48 mm from top
+            let mut win_y = page_h - DL_WINDOW_Y_FROM_TOP_PT;
             for line in addr.lines() {
                 draw_text_line(
                     &mut content,
                     Name(b"F1"),
                     11.0,
-                    win_x,
+                    DL_WINDOW_X_PT,
                     win_y,
                     (0.12, 0.14, 0.16),
                     line,
                 );
-                win_y -= 15.0;
+                win_y -= DL_WINDOW_LINE_HEIGHT_PT;
             }
-            cursor_y = cursor_y.min(page_h - 235.0);
+            cursor_y = cursor_y.min(content_top_y - DL_WINDOW_CLEARANCE_PT);
         }
 
         for block in &printed.blocks {
-            match block {
-                BlockNode::Heading { level, children, .. } => {
-                    let size = match level {
-                        1 => 20.0,
-                        2 => 16.0,
-                        3 => 13.5,
-                        _ => 12.0,
-                    };
-                    let text = plain_inlines(children);
-                    for line in wrap_text(&text, max_text_w, size) {
-                        draw_text_line(
-                            &mut content,
-                            Name(b"F2"),
-                            size,
-                            margin,
-                            cursor_y,
-                            (0.11, 0.30, 0.85),
-                            &line,
-                        );
-                        cursor_y -= size * 1.3;
+            for line in layout_block_for_lang(block, paper, Some(&doc.language)) {
+                match line.kind {
+                    MeasuredLineKind::Text {
+                        font,
+                        font_size_pt,
+                        color,
+                        text,
+                    } => {
+                        if !text.is_empty() {
+                            draw_text_line(
+                                &mut content,
+                                Name(font.pdf_name()),
+                                font_size_pt,
+                                line.x_pt,
+                                cursor_y,
+                                color,
+                                &text,
+                            );
+                        }
                     }
-                    cursor_y -= 6.0;
-                }
-                BlockNode::Paragraph { children, .. } => {
-                    let text = plain_inlines(children);
-                    for line in wrap_text(&text, max_text_w, 11.0) {
-                        draw_text_line(
-                            &mut content,
-                            Name(b"F1"),
-                            11.0,
-                            margin,
-                            cursor_y,
-                            (0.12, 0.14, 0.16),
-                            &line,
-                        );
-                        cursor_y -= 15.0;
+                    MeasuredLineKind::HorizontalRule { width_pt, color } => {
+                        content.save_state();
+                        content.set_stroke_rgb(color.0, color.1, color.2);
+                        content.set_line_width(1.0);
+                        content.move_to(line.x_pt, cursor_y + 4.0);
+                        content.line_to(line.x_pt + width_pt, cursor_y + 4.0);
+                        content.stroke();
+                        content.restore_state();
                     }
-                    cursor_y -= 6.0;
-                }
-                BlockNode::Blockquote { children, .. } => {
-                    let text = plain_inlines(children);
-                    for line in wrap_text(&text, max_text_w - 18.0, 10.5) {
-                        draw_text_line(
-                            &mut content,
-                            Name(b"F1"),
-                            10.5,
-                            margin + 16.0,
-                            cursor_y,
-                            (0.30, 0.34, 0.40),
-                            &line,
-                        );
-                        cursor_y -= 14.5;
-                    }
-                    cursor_y -= 6.0;
-                }
-                BlockNode::Aside { title, children, .. } => {
-                    draw_text_line(
-                        &mut content,
-                        Name(b"F2"),
-                        11.0,
-                        margin + 10.0,
-                        cursor_y,
-                        (0.11, 0.30, 0.85),
-                        title,
-                    );
-                    cursor_y -= 15.0;
-                    let text = plain_inlines(children);
-                    for line in wrap_text(&text, max_text_w - 20.0, 10.5) {
-                        draw_text_line(
-                            &mut content,
-                            Name(b"F1"),
-                            10.5,
-                            margin + 10.0,
-                            cursor_y,
-                            (0.12, 0.14, 0.16),
-                            &line,
-                        );
-                        cursor_y -= 14.5;
-                    }
-                    cursor_y -= 8.0;
-                }
-                BlockNode::List { ordered, items, .. } => {
-                    for (idx, item) in items.iter().enumerate() {
-                        let prefix = if *ordered {
-                            format!("{}. ", idx + 1)
+                    MeasuredLineKind::Media {
+                        media_id,
+                        alt,
+                        paper_url,
+                        height_pt,
+                    } => {
+                        let box_h = (height_pt - 24.0).max(48.0);
+                        let max_img_w = 180.0_f32;
+                        let box_bottom = cursor_y - box_h + 10.0;
+
+                        if let Some((rgb, px_w, px_h)) = resolve_media_rgb8(&media_id, medias) {
+                            let img_id = Ref::new(next_id);
+                            next_id += 1;
+                            let xobj_name = format!("Im{}", page_xobjects.len() + 1);
+                            let mut image = pdf.image_xobject(img_id, &rgb);
+                            image.width(px_w as i32);
+                            image.height(px_h as i32);
+                            image.color_space().device_rgb();
+                            image.bits_per_component(8);
+                            image.finish();
+                            page_xobjects.push((xobj_name.clone(), img_id));
+
+                            let scale = (max_img_w / px_w as f32).min(box_h / px_h as f32);
+                            let draw_w = (px_w as f32 * scale).max(16.0);
+                            let draw_h = (px_h as f32 * scale).max(16.0);
+                            content.save_state();
+                            content.transform([draw_w, 0.0, 0.0, draw_h, line.x_pt, box_bottom]);
+                            content.x_object(Name(xobj_name.as_bytes()));
+                            content.restore_state();
                         } else {
-                            "• ".to_string()
-                        };
-                        let line_text = format!("{prefix}{}", plain_inlines(item));
-                        for line in wrap_text(&line_text, max_text_w - 14.0, 11.0) {
+                            content.save_state();
+                            content.set_stroke_rgb(0.75, 0.78, 0.82);
+                            content.set_line_width(0.75);
+                            content.rect(line.x_pt, box_bottom, max_img_w, box_h);
+                            content.stroke();
+                            content.restore_state();
+                            let label = if alt.is_empty() {
+                                media_id.as_str()
+                            } else {
+                                alt.as_str()
+                            };
                             draw_text_line(
                                 &mut content,
                                 Name(b"F1"),
-                                11.0,
-                                margin + 12.0,
-                                cursor_y,
-                                (0.12, 0.14, 0.16),
-                                &line,
+                                9.0,
+                                line.x_pt + 8.0,
+                                box_bottom + box_h * 0.5,
+                                (0.35, 0.40, 0.46),
+                                label,
                             );
-                            cursor_y -= 15.0;
+                        }
+
+                        if !alt.trim().is_empty() {
+                            draw_text_line(
+                                &mut content,
+                                Name(b"F1"),
+                                9.0,
+                                line.x_pt,
+                                box_bottom - 12.0,
+                                (0.28, 0.32, 0.38),
+                                &alt,
+                            );
+                        }
+
+                        if let Some(url) = paper_url.as_deref().filter(|u| !u.trim().is_empty()) {
+                            let qr_x = line.x_pt + max_img_w + 18.0;
+                            if let Ok(qr) = build_qr_matrix(url) {
+                                let qr_side = 64.0_f32.min(box_h);
+                                let mod_sz = qr_side / (qr.size as f32);
+                                content.save_state();
+                                content.set_fill_rgb(0.08, 0.10, 0.14);
+                                for row in 0..qr.size {
+                                    for col in 0..qr.size {
+                                        if qr.modules[row * qr.size + col] {
+                                            let mx = qr_x + (col as f32) * mod_sz;
+                                            let my =
+                                                box_bottom + qr_side - ((row + 1) as f32) * mod_sz;
+                                            content.rect(mx, my, mod_sz, mod_sz);
+                                        }
+                                    }
+                                }
+                                content.fill_nonzero();
+                                content.restore_state();
+                            }
+                            draw_text_line(
+                                &mut content,
+                                Name(b"F1"),
+                                8.5,
+                                qr_x,
+                                box_bottom - 12.0,
+                                (0.11, 0.30, 0.85),
+                                url,
+                            );
                         }
                     }
-                    cursor_y -= 6.0;
                 }
-                _ => {}
+                cursor_y -= line.advance_y_pt;
             }
         }
 
@@ -410,16 +627,54 @@ pub fn export_document_pdf(doc: &DocumentAst, paper: PaperFormat) -> Vec<u8> {
             Name(b"F1"),
             9.0,
             page_w - margin - 60.0,
-            30.0,
+            FOOTER_Y_FROM_BOTTOM_PT,
             (0.42, 0.45, 0.50),
             &footer,
         );
+
+        let mut page = pdf.page(page_id);
+        page.media_box(Rect::new(0.0, 0.0, page_w, page_h));
+        page.parent(page_tree_id);
+        page.contents(content_id);
+        {
+            let mut resources = page.resources();
+            {
+                let mut fonts = resources.fonts();
+                fonts.pair(Name(b"F1"), font_regular_id);
+                fonts.pair(Name(b"F2"), font_bold_id);
+            }
+            if !page_xobjects.is_empty() {
+                let mut xobjs = resources.x_objects();
+                for (name, id) in &page_xobjects {
+                    xobjs.pair(Name(name.as_bytes()), *id);
+                }
+            }
+        }
+        page.finish();
 
         pdf.stream(content_id, &content.finish());
     }
 
     pdf.pages(page_tree_id).kids(page_ids).count(total as i32);
     pdf.finish()
+}
+
+fn resolve_media_rgb8(
+    media_id: &str,
+    medias: &BTreeMap<String, Vec<u8>>,
+) -> Option<(Vec<u8>, u32, u32)> {
+    validate_media_id(media_id).ok()?;
+    let png_name = png_fallback_entry_name(media_id);
+    if let Some(png_bytes) = medias.get(&png_name)
+        && is_valid_png(png_bytes)
+        && let Ok(decoded) = decode_png_to_rgb8(png_bytes)
+    {
+        return Some(decoded);
+    }
+    let avif_name = avif_entry_name(media_id);
+    let avif_bytes = medias.get(&avif_name)?;
+    let (png_bytes, _, _) = decode_avif_to_png(avif_bytes).ok()?;
+    decode_png_to_rgb8(&png_bytes).ok()
 }
 
 fn draw_text_line(
@@ -440,98 +695,70 @@ fn draw_text_line(
     content.end_text();
 }
 
-fn wrap_text(text: &str, max_width_pt: f32, font_size_pt: f32) -> Vec<String> {
-    let avg_char_w = font_size_pt * 0.48;
-    let max_chars = ((max_width_pt / avg_char_w).floor() as usize).max(12);
-    let mut lines = Vec::new();
-
-    for paragraph in text.lines() {
-        let mut current = String::new();
-        for word in paragraph.split_whitespace() {
-            if current.is_empty() {
-                current.push_str(word);
-            } else if current.chars().count() + 1 + word.chars().count() <= max_chars {
-                current.push(' ');
-                current.push_str(word);
-            } else {
-                lines.push(current);
-                current = word.to_string();
-            }
-        }
-        if !current.is_empty() {
-            lines.push(current);
-        }
-    }
-    lines
-}
-
-/// Encode UTF-8 string into Windows-1252 (WinAnsiEncoding) bytes for standard PDF Type1 fonts.
-fn encode_winansi(input: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(input.len());
-    for ch in input.chars() {
-        let b = match ch {
-            '\u{0020}'..='\u{007E}' => ch as u8,
-            '\u{00A0}'..='\u{00FF}' => ch as u8,
-            '€' => 0x80,
-            '‚' => 0x82,
-            'ƒ' => 0x83,
-            '„' => 0x84,
-            '…' => 0x85,
-            '†' => 0x86,
-            '‡' => 0x87,
-            'ˆ' => 0x88,
-            '‰' => 0x89,
-            'Š' => 0x8A,
-            '‹' => 0x8B,
-            'Œ' => 0x8C,
-            'Ž' => 0x8E,
-            '‘' => 0x91,
-            '’' => 0x92,
-            '“' => 0x93,
-            '”' => 0x94,
-            '•' => 0x95,
-            '–' => 0x96,
-            '—' => 0x97,
-            '˜' => 0x98,
-            '™' => 0x99,
-            'š' => 0x9A,
-            '›' => 0x9B,
-            'œ' => 0x9C,
-            'ž' => 0x9E,
-            'Ÿ' => 0x9F,
-            _ => b'?',
-        };
-        out.push(b);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::Visibility;
+    use crate::ast::{BlockNode, Visibility};
 
     #[test]
     fn contract_presentation_pdf_16x9_and_mobile_dimensions_and_gdpr() {
         let mut doc = DocumentAst::new("PDF Pitch", "fr");
-        doc.push_heading(1, "Écran d'ouverture", Some("Point clé : œuvre & cœur".into()));
+        let h1 = doc.push_heading(
+            1,
+            "Écran d'ouverture",
+            Some("Point clé : œuvre & cœur".into()),
+        );
+        doc.set_presenter_note(h1, Some("PRIVATE_SPEAKER_CUE_PDF".into()));
+        doc.push_paragraph("PRIVATE_PROSE_SCRIPT_PDF", Visibility::All);
+        doc.push_list(false, vec!["Puce PDF 1".into()], Visibility::All);
+        let bq_id = doc.alloc_id();
+        doc.blocks.push(BlockNode::Blockquote {
+            id: bq_id,
+            children: vec![crate::ast::InlineNode::Text {
+                text: "Citation PDF".into(),
+            }],
+            visibility: Visibility::All,
+        });
         doc.push_paragraph("SECRET_POSTAL_ONLY_PRINT", Visibility::OnlyPrint);
+        doc.push_paragraph("SECRET_WEB_ONLY_PDF", Visibility::OnlyWeb);
+        doc.push_paragraph("SECRET_EPUB_ONLY_PDF", Visibility::OnlyEpub);
         doc.push_heading_with_visibility(2, "BROUILLON_MINDMAP", None, Visibility::OnlyMindMap);
         doc.push_heading(2, "Deuxième écran", None);
 
-        let pdf_16x9 = export_presentation_pdf(&doc, ScreenRatio::Desktop16x9);
-        assert!(pdf_16x9.starts_with(b"%PDF-"));
-        let raw_16x9 = String::from_utf8_lossy(&pdf_16x9);
-        assert!(raw_16x9.contains("960 540"));
-        assert!(raw_16x9.contains("/Count 2"));
-        assert!(!raw_16x9.contains("SECRET_POSTAL_ONLY_PRINT"));
-        assert!(!raw_16x9.contains("BROUILLON_MINDMAP"));
+        for (ratio, expected_dims) in [
+            (ScreenRatio::Desktop16x9, "960 540"),
+            (ScreenRatio::MobilePortrait, "390 693"),
+        ] {
+            let pdf_bytes = export_presentation_pdf(&doc, ratio);
+            assert!(pdf_bytes.starts_with(b"%PDF-"));
+            let raw = String::from_utf8_lossy(&pdf_bytes);
+            assert!(raw.contains(expected_dims));
+            assert!(raw.contains("/Count 2"));
 
-        let pdf_mobile = export_presentation_pdf(&doc, ScreenRatio::MobilePortrait);
-        assert!(pdf_mobile.starts_with(b"%PDF-"));
-        let raw_mobile = String::from_utf8_lossy(&pdf_mobile);
-        assert!(raw_mobile.contains("390 693"));
-        assert!(raw_mobile.contains("/Count 2"));
+            let streams = extract_pdf_page_streams(&pdf_bytes);
+            assert_eq!(streams.len(), 2);
+            let decoded_all: String = streams
+                .iter()
+                .flat_map(|s| parse_pdf_text_ops(s))
+                .map(|(_, _, t)| t)
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            assert!(decoded_all.contains("Puce PDF 1"));
+            assert!(decoded_all.contains("Citation PDF"));
+            assert!(!decoded_all.contains("PRIVATE_SPEAKER_CUE_PDF"));
+            assert!(!decoded_all.contains("PRIVATE_PROSE_SCRIPT_PDF"));
+            assert!(!decoded_all.contains("SECRET_POSTAL_ONLY_PRINT"));
+            assert!(!decoded_all.contains("SECRET_WEB_ONLY_PDF"));
+            assert!(!decoded_all.contains("SECRET_EPUB_ONLY_PDF"));
+            assert!(!decoded_all.contains("BROUILLON_MINDMAP"));
+            assert!(!raw.contains("PRIVATE_SPEAKER_CUE_PDF"));
+            assert!(!raw.contains("PRIVATE_PROSE_SCRIPT_PDF"));
+            assert!(!raw.contains("SECRET_POSTAL_ONLY_PRINT"));
+            assert!(!raw.contains("SECRET_WEB_ONLY_PDF"));
+            assert!(!raw.contains("SECRET_EPUB_ONLY_PDF"));
+            assert!(!raw.contains("BROUILLON_MINDMAP"));
+        }
     }
 
     #[test]
@@ -563,5 +790,270 @@ mod tests {
         let raw_letter = String::from_utf8_lossy(&letter);
         assert!(raw_letter.contains("612 792"));
         assert!(raw_letter.contains("/Count 2"));
+    }
+
+    fn decode_winansi_byte(b: u8) -> char {
+        match b {
+            0x20..=0x7E | 0xA0..=0xFF => b as char,
+            0x80 => '€',
+            0x82 => '‚',
+            0x83 => 'ƒ',
+            0x84 => '„',
+            0x85 => '…',
+            0x86 => '†',
+            0x87 => '‡',
+            0x88 => 'ˆ',
+            0x89 => '‰',
+            0x8A => 'Š',
+            0x8B => '‹',
+            0x8C => 'Œ',
+            0x8E => 'Ž',
+            0x91 => '‘',
+            0x92 => '’',
+            0x93 => '“',
+            0x94 => '”',
+            0x95 => '•',
+            0x96 => '–',
+            0x97 => '—',
+            0x98 => '˜',
+            0x99 => '™',
+            0x9A => 'š',
+            0x9B => '›',
+            0x9C => 'œ',
+            0x9E => 'ž',
+            0x9F => 'Ÿ',
+            _ => '?',
+        }
+    }
+
+    fn extract_pdf_page_streams(pdf_bytes: &[u8]) -> Vec<String> {
+        let mut streams = Vec::new();
+        let start_marker = b"stream\n";
+        let end_marker = b"\nendstream";
+        let mut pos = 0usize;
+        while let Some(rel_start) = pdf_bytes[pos..]
+            .windows(start_marker.len())
+            .position(|w| w == start_marker)
+        {
+            let content_start = pos + rel_start + start_marker.len();
+            let Some(rel_end) = pdf_bytes[content_start..]
+                .windows(end_marker.len())
+                .position(|w| w == end_marker)
+            else {
+                break;
+            };
+            let content_end = content_start + rel_end;
+            streams
+                .push(String::from_utf8_lossy(&pdf_bytes[content_start..content_end]).into_owned());
+            pos = content_end + end_marker.len();
+        }
+        streams
+    }
+
+    fn parse_pdf_text_ops(stream: &str) -> Vec<(f32, f32, String)> {
+        let mut ops = Vec::new();
+        let mut current_pos: Option<(f32, f32)> = None;
+        for line in stream.lines() {
+            let trimmed = line.trim();
+            if let Some(coords) = trimmed.strip_suffix(" Td") {
+                let parts: Vec<&str> = coords.split_whitespace().collect();
+                if parts.len() == 2
+                    && let (Ok(x), Ok(y)) = (parts[0].parse::<f32>(), parts[1].parse::<f32>())
+                {
+                    current_pos = Some((x, y));
+                }
+            } else if let Some(payload) = trimmed.strip_suffix(" Tj") {
+                let decoded = if let Some(inner) =
+                    payload.strip_prefix('(').and_then(|s| s.strip_suffix(')'))
+                {
+                    let bytes = inner.as_bytes();
+                    let mut out = Vec::new();
+                    let mut i = 0;
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                            i += 1;
+                            match bytes[i] {
+                                b'n' => {
+                                    out.push(b'\n');
+                                    i += 1;
+                                }
+                                b'r' => {
+                                    out.push(b'\r');
+                                    i += 1;
+                                }
+                                b't' => {
+                                    out.push(b'\t');
+                                    i += 1;
+                                }
+                                b'b' => {
+                                    out.push(0x08);
+                                    i += 1;
+                                }
+                                b'f' => {
+                                    out.push(0x0C);
+                                    i += 1;
+                                }
+                                b'(' | b')' | b'\\' => {
+                                    out.push(bytes[i]);
+                                    i += 1;
+                                }
+                                b'0'..=b'7' => {
+                                    let mut val = (bytes[i] - b'0') as u16;
+                                    i += 1;
+                                    for _ in 0..2 {
+                                        if i < bytes.len() && (b'0'..=b'7').contains(&bytes[i]) {
+                                            val = val * 8 + (bytes[i] - b'0') as u16;
+                                            i += 1;
+                                        } else {
+                                            break;
+                                        }
+                                    }
+                                    out.push((val & 0xFF) as u8);
+                                }
+                                other => {
+                                    out.push(other);
+                                    i += 1;
+                                }
+                            }
+                        } else {
+                            out.push(bytes[i]);
+                            i += 1;
+                        }
+                    }
+                    out.into_iter().map(decode_winansi_byte).collect::<String>()
+                } else if let Some(hex) =
+                    payload.strip_prefix('<').and_then(|s| s.strip_suffix('>'))
+                {
+                    let clean: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
+                    let mut out = String::new();
+                    let (pairs, _) = clean.as_bytes().as_chunks::<2>();
+                    for pair in pairs {
+                        if let Ok(s) = std::str::from_utf8(pair)
+                            && let Ok(b) = u8::from_str_radix(s, 16)
+                        {
+                            out.push(decode_winansi_byte(b));
+                        }
+                    }
+                    out
+                } else {
+                    String::new()
+                };
+                if let Some((x, y)) = current_pos {
+                    ops.push((x, y, decoded));
+                }
+            }
+        }
+        ops
+    }
+
+    #[test]
+    fn contract_test_odt_screen_pagination_matches_pdf_pages_and_first_blocks() {
+        let odt_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/Test.odt");
+        let bytes = std::fs::read(odt_path).expect("Test.odt should exist in tests/fixtures/");
+        let doc = crate::odt::import_odt_bytes(&bytes, "fr").expect("Test.odt should parse");
+
+        for paper in [PaperFormat::A4, PaperFormat::Letter] {
+            let screen_pages = paginate_document(&doc, paper);
+            assert!(
+                screen_pages.len() >= 2,
+                "Test.odt ({paper:?}) should span at least 2 pages, got {}",
+                screen_pages.len()
+            );
+
+            let pdf_bytes = export_document_pdf(&doc, paper);
+            let raw_pdf = String::from_utf8_lossy(&pdf_bytes);
+            let expected_count = format!("/Count {}", screen_pages.len());
+            assert!(
+                raw_pdf.contains(&expected_count),
+                "PDF ({paper:?}) must contain `{expected_count}`"
+            );
+
+            let streams = extract_pdf_page_streams(&pdf_bytes);
+            assert_eq!(
+                streams.len(),
+                screen_pages.len(),
+                "PDF stream count must match screen page count for {paper:?}"
+            );
+
+            for (idx, (screen_page, stream)) in screen_pages.iter().zip(streams.iter()).enumerate()
+            {
+                let text_ops = parse_pdf_text_ops(stream);
+                assert!(
+                    text_ops.len() >= 3,
+                    "PDF page {} ({paper:?}) must contain header, body, and footer",
+                    idx + 1
+                );
+
+                // First op is running header, last op is running footer (`Page X / N`)
+                let body_ops = &text_ops[1..text_ops.len() - 1];
+                assert!(
+                    !body_ops.is_empty(),
+                    "PDF page {} ({paper:?}) must contain body text",
+                    idx + 1
+                );
+
+                for &(_, y, _) in body_ops {
+                    assert!(
+                        y > FOOTER_Y_FROM_BOTTOM_PT + 10.0,
+                        "PDF page {} ({paper:?}) body y={y} overflows into footer",
+                        idx + 1
+                    );
+                }
+
+                let first_screen_text = screen_page
+                    .blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        crate::ast::BlockNode::Heading { children, .. }
+                        | crate::ast::BlockNode::Paragraph { children, .. }
+                        | crate::ast::BlockNode::Blockquote { children, .. } => {
+                            let t = crate::projection::plain_inlines(children);
+                            let trimmed = t.trim().to_string();
+                            if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed)
+                            }
+                        }
+                        crate::ast::BlockNode::Aside { title, .. } => Some(title.clone()),
+                        crate::ast::BlockNode::List { items, .. } => {
+                            items.first().map(|it| crate::projection::plain_inlines(it))
+                        }
+                        _ => None,
+                    })
+                    .next()
+                    .expect("screen page must have at least one non-empty text block");
+
+                let expected_winansi: String = encode_winansi(&first_screen_text)
+                    .into_iter()
+                    .map(decode_winansi_byte)
+                    .map(|c| if c == '\u{00A0}' { ' ' } else { c })
+                    .collect();
+                let normalized_expected = expected_winansi
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let first_pdf_body_line = &body_ops[0].2;
+                let matches_prefix = if normalized_expected.starts_with(first_pdf_body_line) {
+                    true
+                } else if let Some(prefix) = first_pdf_body_line.strip_suffix('-') {
+                    let prefix_ok = normalized_expected.starts_with(prefix);
+                    let continuation_ok = body_ops
+                        .get(1)
+                        .and_then(|next_line| next_line.2.split_whitespace().next())
+                        .is_none_or(|next_word| {
+                            normalized_expected.starts_with(&format!("{prefix}{next_word}"))
+                        });
+                    prefix_ok && continuation_ok
+                } else {
+                    false
+                };
+                assert!(
+                    matches_prefix,
+                    "Page {} ({paper:?}) mismatch: PDF starts with `{first_pdf_body_line}`, screen starts with `{normalized_expected}`",
+                    idx + 1
+                );
+            }
+        }
     }
 }

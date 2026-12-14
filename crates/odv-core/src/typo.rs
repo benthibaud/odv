@@ -115,7 +115,11 @@ impl AutoTextCatalog {
         Self { entries }
     }
 
-    pub fn materialize(&self, shortcut: &str, alloc_id: &mut impl FnMut() -> crate::ast::NodeId) -> Option<Vec<BlockNode>> {
+    pub fn materialize(
+        &self,
+        shortcut: &str,
+        alloc_id: &mut impl FnMut() -> crate::ast::NodeId,
+    ) -> Option<Vec<BlockNode>> {
         let key = shortcut.strip_prefix('/').unwrap_or(shortcut);
         let entry = self.entries.get(key)?;
         let blocks = entry
@@ -175,7 +179,11 @@ impl TypoProfile {
 
 /// Apply live micro-typography according to `profile` to `before_caret` + `inserted`,
 /// returning `(bytes_to_erase_before_caret, replacement_text)`.
-pub fn apply_micro_typo(profile: TypoProfile, before_caret: &str, inserted: &str) -> (usize, String) {
+pub fn apply_micro_typo(
+    profile: TypoProfile,
+    before_caret: &str,
+    inserted: &str,
+) -> (usize, String) {
     if profile == TypoProfile::None {
         return (0, inserted.to_string());
     }
@@ -220,7 +228,10 @@ pub fn apply_micro_typo(profile: TypoProfile, before_caret: &str, inserted: &str
         };
     }
 
-    let is_french = matches!(profile, TypoProfile::FrenchFrance | TypoProfile::FrenchCompact);
+    let is_french = matches!(
+        profile,
+        TypoProfile::FrenchFrance | TypoProfile::FrenchCompact
+    );
 
     // Word-boundary oe -> œ ligatures for French profiles (safe list, avoids corrupting coexister/moelle/poème)
     if is_french && matches!(inserted, " " | "." | "," | ";" | ":" | "!" | "?") {
@@ -304,22 +315,40 @@ mod tests {
         let ch = TypoProfile::from_language_tag("fr-CH");
         let en = TypoProfile::from_language_tag("en-US");
 
-        assert_eq!(apply_micro_typo(fr, "bonjour ", ":"), (1, "\u{00A0}:".into()));
-        assert_eq!(apply_micro_typo(fr, "bonjour", "!"), (0, "\u{00A0}!".into()));
+        assert_eq!(
+            apply_micro_typo(fr, "bonjour ", ":"),
+            (1, "\u{00A0}:".into())
+        );
+        assert_eq!(
+            apply_micro_typo(fr, "bonjour", "!"),
+            (0, "\u{00A0}!".into())
+        );
         assert_eq!(apply_micro_typo(fr, "mot -", "-"), (1, "—".into()));
         assert_eq!(apply_micro_typo(fr, "suite..", "."), (2, "…".into()));
         assert_eq!(apply_micro_typo(fr, "", "\""), (0, "«\u{00A0}".into()));
-        assert_eq!(apply_micro_typo(fr, "«\u{00A0}oui", "\""), (0, "\u{00A0}»".into()));
+        assert_eq!(
+            apply_micro_typo(fr, "«\u{00A0}oui", "\""),
+            (0, "\u{00A0}»".into())
+        );
         assert_eq!(apply_micro_typo(fr, "un oeuf", " "), (4, "œuf ".into()));
-        assert_eq!(apply_micro_typo(fr, "une manoeuvre", " "), (9, "manœuvre ".into()));
-        assert_eq!(apply_micro_typo(fr, "Le Coeur", "!"), (5, "Cœur\u{00A0}!".into()));
+        assert_eq!(
+            apply_micro_typo(fr, "une manoeuvre", " "),
+            (9, "manœuvre ".into())
+        );
+        assert_eq!(
+            apply_micro_typo(fr, "Le Coeur", "!"),
+            (5, "Cœur\u{00A0}!".into())
+        );
         // Must NOT corrupt words like "coexister" or "moelle"
         assert_eq!(apply_micro_typo(fr, "coexister", " "), (0, " ".into()));
 
         // Swiss French: no non-breaking space before double punctuation, compact guillemets
         assert_eq!(apply_micro_typo(ch, "bonjour", "!"), (0, "!".into()));
         assert_eq!(apply_micro_typo(ch, "", "\""), (0, "«".into()));
-        assert_eq!(apply_micro_typo(ch, "une manoeuvre", " "), (9, "manœuvre ".into()));
+        assert_eq!(
+            apply_micro_typo(ch, "une manoeuvre", " "),
+            (9, "manœuvre ".into())
+        );
 
         // English: curly quotes, no space before punctuation
         assert_eq!(apply_micro_typo(en, "", "\""), (0, "“".into()));
