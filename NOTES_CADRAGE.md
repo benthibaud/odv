@@ -1,7 +1,8 @@
 # Notes de Cadrage — Projet `odv` (Open Document View)
 
 > Document de passation pour démarrer une nouvelle session directement depuis le dossier `odv/`.  
-> Références historiques antérieures (15 sept. 2026) rapatriées dans ce dossier : `./cahier_des_charges_traitement_de_texte_moderne.md` et `./rapport_gnumeric_architecture_performance.md` (origine : `/media/ben/Amovible/Antigravity/profile/antigravity/brain/d2796729-3bf6-4818-b89a-22d0ee33faaa/`).
+> Références historiques antérieures (15 sept. 2026) rapatriées dans ce dossier : `./cahier_des_charges_traitement_de_texte_moderne.md` et `./rapport_gnumeric_architecture_performance.md` (origine : `/media/ben/Amovible/Antigravity/profile/antigravity/brain/d2796729-3bf6-4818-b89a-22d0ee33faaa/`).  
+> Briques Rust externes inventoriées : `./SOURCES_POTENTIELLES_ARTCRAFT.md` (écosystème `storytold/craft-libs`, `wordcraft`, `gridcraft`, licence Apache-2.0).
 
 ---
 
@@ -35,11 +36,26 @@
   - **Langue pivot du code source : Anglais strict** (zéro chaîne française en dur dans le code).
   - **Traduction active dès le départ : Français (`fr.po` / Gettext) uniquement** pour les tests, sans traduire 55 langues avant maturité.
 
-## 4. Environnement Vérifié & Prochaine Action Immédiate
+## 4. Statut Courant & Priorité Immédiate pour la Prochaine Session
+
+> [!IMPORTANT]
+> **ALERTE PASSATION — AUDIT OPUS & PLAN RÉVISÉ (21 nov. 2026) :**
+> Un audit critique approfondi a été mené sur le code existant et sur le plan d'assainissement.
+> **À la réouverture du projet, consulter impérativement en priorité absolue :**
+> 1. Le rapport d'audit exhaustif : `./AUDIT_OPUS_CRITIQUE.md` (copie pérenne dans le projet) et l'artifact d'audit associé.
+> 2. Le plan d'implémentation révisé : `./implementation_plan.md`.
+>
+> **Rappels clés des faiblesses critiques relevées par l'audit Opus à traiter avant toute nouvelle phase :**
+> - **Absence de persistance UI (Urgence 1) :** Pas de `Ctrl+S`, et `Échap` quitte l'application sans confirmation (perte de données immédiate).
+> - **Ctrl+A & Modèle de sélection :** Ne pas poser de rustines sur `select_all_document`. Supprimer cet état parallèle et unifier `Ctrl+A` avec les sélections ordinaires (ancre au 1er bloc, curseur au dernier).
+> - **Fuite RGPD lors des fusions de blocs :** Une sélection multi-blocs supprimée fusionne le contenu restant sans respecter les niveaux de visibilité (`OnlyPrint` ne doit jamais devenir `All`).
+> - **Blocs orphelins :** Les listes (`List`) et filets (`ThematicBreak`) sont invisibles en vue Document mais paginés et imprimés en PDF, et risquent d'être supprimés à l'aveugle par l'utilisateur.
+> - **Unification Écran / Pagination / PDF :** La césure heuristique n'est pas le vrai problème : ce sont les métriques (tailles, largeurs, interlignes) qui sont triplées. Il faut un `layout_block` unique avec table de chasses AFM standard.
+> - **Limitations Blitz 0.3.0-beta.4 :** Pas de `position: sticky` (traité comme relative/static) ni de `backdrop-filter: blur`. Utiliser `position: fixed`.
+> - **Micro-typographie au collage :** Ne pas altérer le texte collé par lot (ne pas corrompre URLs/code) mais découper les `\n` en vrais paragraphes distincts.
+
+---
+
+## 5. Environnement Vérifié
 - **Machine :** Ubuntu 24.04 (`x86_64`, Linux `7.0.0-43-generic`), session active **`x11`** (`DISPLAY=:0.0`).
 - **Rust :** `rustc 1.99.0` (2026-09-28), `cargo 1.99.0` (2026-08-27), `cc`, `pkg-config`, `vulkaninfo` présents (pas de `-dev` `fontconfig`/`freetype2`/`vulkan` dans `pkg-config`).
-- **Décision en suspens avant de rédiger `ARCHITECTURE.md` et `ROADMAP.md` :**
-  - Réaliser un **banc d'essai éliminatoire (micro-PoC isolé)** sur **Blitz** (`winit` + `Stylo`/`Taffy`/`Parley` + `Vello`/`vello_cpu`, zéro GTK/Qt, X11 & Wayland natifs) dans `scratch/temp/blitz-poc/` pour vérifier :
-    1. compilation et exécution sans GTK/Qt sur la session X11 (et mode CPU) ;
-    2. saisie de texte française (accents / dead keys, sélection, copier-coller) et bascule de feuilles CSS.
-  - Si Blitz passe $\rightarrow$ validation comme socle UI définitif ; sinon $\rightarrow$ bascule immédiate avant toute ligne d'`odv` sur une pile Rust native mature (`winit` + `cosmic-text`).

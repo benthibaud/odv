@@ -1,7 +1,8 @@
 # Feuille de Route — `odv` (Open Document View)
 
-> **Dernière mise à jour :** 20 nov. 2026  
-> **Prérequis validé :** Banc d'essai Blitz (`scratch/temp/blitz-poc/`) réussi sur X11 avec `vello_cpu`.
+> **Dernière mise à jour :** 14 déc. 2026 (Stabilisation v1.0)  
+> **Prérequis validé :** Banc d'essai Blitz (`scratch/temp/blitz-poc/`) réussi sur X11 avec `vello_cpu`.  
+> **Sources Rust potentielles :** Voir [SOURCES_POTENTIELLES_ARTCRAFT.md](file:///media/ben/Amovible/Antigravity/profile/antigravity/scratch/odv/SOURCES_POTENTIELLES_ARTCRAFT.md) (briques `storytold/craft-libs`, `wordcraft`, `gridcraft`, `deckcraft` pour Phases 2.5, 3, 4 et 5).
 
 ---
 
@@ -13,7 +14,7 @@ Pour chaque décision structurante à fort impact (« effet papillon ») :
 
 ---
 
-## Phase 0 — Socle & Gouvernance (En cours)
+## Phase 0 — Socle & Gouvernance (Terminé)
 - [x] Rapatriement des cahiers des charges et rapports d'architecture.
 - [x] Banc d'essai éliminatoire Blitz (`fontconfig-dlopen`, zéro GTK/Qt, X11, saisie FR, bascule CSS).
 - [x] Rédaction de `ARCHITECTURE.md` et `ROADMAP.md`.
@@ -24,31 +25,62 @@ Pour chaque décision structurante à fort impact (« effet papillon ») :
 ## Phase 1 — Noyau AST & Format `.odv` (`odv-core`)
 - [x] Définition de l'AST sémantique (`h1`–`h5`, `p`, `blockquote`, `ul`/`ol`, `aside`, classes `.only-print`/`.only-web`/`.only-epub`/`.only-slide`, `PageBreak`).
 - [x] Sérialisation / désérialisation du conteneur ZIP `.odv` (`meta.json` avec `schema_version`, `document.json`, `styles/*.css`, `medias/`).
-- [x] Gestion des mutations AST (déplacement de branches Carte Mentale) et historique Annuler/Rétablir (*Undo/Redo* par snapshots `Arc`).
+- [x] Gestion des mutations AST (déplacement de branches Carte Mentale) et historique Annuler/Rétablir (*Undo/Redo* par snapshots complets enveloppés dans `Arc` — clone intégral de l'AST et comparaison complète à chaque mutation dans `DocumentHistory::apply`, sans partage structurel par nœud ni regroupement de frappes).
 - [x] Tests de contrat sur `odv-core` (round-trip `.odv`, purge RGPD `.only-print`, séparation Présentation / Notes présentateur, déplacement de branche).
 
 ## Phase 2 — Éditeur Sémantique & Shell UI (`odv-ui`)
-- [x] Fenêtre `winit` + `blitz-shell` + `anyrender_vello_cpu` (`fontconfig-dlopen`, `FontContext` partagé < 10 ms/frappe).
+- [x] Fenêtre `winit` + `blitz-shell` + `anyrender_vello_cpu` (`fontconfig-dlopen`, `FontContext` partagé ; cible `< 10 ms/frappe` non tenue sur documents longs car `sync_dom` reconstruit intégralement le DOM).
 - [x] Correctif presse-papiers X11 (`arboard::Clipboard` persistant pour `Ctrl+C` / `Ctrl+V`).
 - [x] Pont d'édition clavier/souris vers `odv-core` (saisie FR, sélection intra-bloc `Shift+←`/`→`, `Ctrl+←`/`→`, `Home`/`End`, `Ctrl+A`, `Delete`, `Ctrl+B`/`I`, niveaux `Ctrl+0..5`).
 - [x] Micro-typographie automatique (`« »`, espaces insécables, `—`, `oe` $\rightarrow$ `œ`, profils régionaux `fr-FR` / `fr-CH` / `en`) et AutoTextes (`F3` / `/`, `autotext.json`).
 - [x] Correcteur orthographique `spellbook` (100 % Rust / Nuspell) sur dictionnaires système Hunspell (`fr_FR`, `en_US`, zéro dépendance C).
 - [x] Sélection souris exacte au caractère près, glisser-déposer et double-clic mot via `inline_layout_data` (Parley dans `blitz-dom`).
+- [ ] Autoscroll continu en bord de fenêtre lors d'une sélection souris par glisser-déposer (`odv-ui`).
 - [x] Bascule en direct des feuilles CSS (`tokens.css` + CSS de vue via `F2`).
 
+## Phase 2.5 — Assainissement Critique & Robustesse (Post-Audit Opus)
+> **Statut :** Correctifs critiques implémentés ; des points de performance et d'édition directe restent ouverts.  
+> **Documentation de cadrage :** Consulter [NOTES_CADRAGE.md](file:///media/ben/Amovible/Antigravity/profile/antigravity/scratch/odv/NOTES_CADRAGE.md), [AUDIT_OPUS_CRITIQUE.md](file:///media/ben/Amovible/Antigravity/profile/antigravity/scratch/odv/AUDIT_OPUS_CRITIQUE.md) et [implementation_plan.md](file:///media/ben/Amovible/Antigravity/profile/antigravity/scratch/odv/implementation_plan.md).
+- [x] **Persistance & Sécurité UI :** Sauvegarde `Ctrl+S` (`.odv`) et confirmation/garde-fou sur `Échap` (zéro perte de données en cours de frappe).
+- [x] **Suppression de l'état parallèle `select_all_document` :** Unification de `Ctrl+A` avec les sélections ordinaires (ancre au début, curseur à la fin) pour un comportement homogène sur toutes les commandes d'édition.
+- [x] **Protection RGPD lors des fusions de blocs :** Cloisonnement strict des visibilités (`OnlyPrint` ne doit jamais devenir `All` lors d'un effacement multi-blocs).
+- [x] **Affichage & Édition des Blocs Orphelins :** Prise en charge de `List` et `ThematicBreak` en vue Document interactive.
+- [ ] **Édition directe des blocs riches :** `Table`, `StructuredList`, `Calc` et `Media` restent affichés en lecture seule dans `odv-ui`.
+- [x] **Unification Métrique Écran / PDF :** Moteur `layout_block` partagé et table de chasses AFM standard pour Helvetica / Liberation Sans (hauteurs de lignes, césures et sauts de page rigoureusement synchronisés).
+- [x] **Découpage au collage :** Découpage systématique des `\n` collés en vrais paragraphes sémantiques.
+- [x] **UI Shell Blitz :** Stabilisation de la barre d'outils (`position: fixed`, abandon de `sticky`/`blur` non supportés).
+
 ## Phase 3 — Les 4 Vues Caméléon
-- [x] **Vue Écran / Présentation :** découpage en écrans (16:9 & portrait), notes présentateur, export HTML autonome (< 30 Ko) et export PDF plein écran (`16:9` & `Mobile`) avec purge RGPD.
+- [x] **Vue Écran / Présentation :** découpage en écrans (16:9 & portrait), notes présentateur, export HTML autonome (< 30 Ko) et export PDF plein écran (`16:9` & `Mobile`) avec purge RGPD (édition directe en vue Présentation limitée : rendu par diapositive via `render_slide_stage_html`).
 - [x] **Vue Carte Mentale :** édition directe de l'arbre `h1`–`h5` (`Tab`, `Entrée`, `Ctrl+↑`/`↓`, `F4` replier/déplier), notes courtes non imprimées, import `.xmind` (XMind 8) et `.mm` (Freeplane/Docear/VYM).
 - [x] **Vue Document Paginé :** gabarits A4/Letter, enveloppe fenêtre DL, coupures de page, export PDF imprimable.
-- [ ] **Vue Livre Numérique :** export ePub 3 valide.
+- [x] **Export Livre Numérique (ePub 3) :** génération ePub 3 valide (`craft-epub`) exposée dans `odv-ui`.
+- [ ] **Vue Livre Numérique navigable dans `odv-ui` :** `ViewMode::Epub` non exposé dans le sélecteur de vues ni dans `F2`.
 
 ## Phase 4 — Interopérabilité Bureautique & Médias
-- [ ] Export `.odt` (traduction `styles/*.css` $\rightarrow$ `styles.xml`, capsule `source-meta.json`).
-- [ ] Réimport `.odt` (*round-trip* avec nettoyage des styles locaux bricolés).
-- [ ] Sas d'import `.docx` unidirectionnel (décontamination).
-- [ ] Médias AVIF / AVIF animés avec fallback PNG cliquable et QR-code sur papier.
+- [ ] Export `.odt` exposé dans `odv-ui` : moteur implémenté et testé dans `odv-core` (traduction `styles/*.css` $\rightarrow$ `styles.xml`, capsule `source-meta.json`), mais absent de l'interface (`DialogKind` / `AppAction` / barre d'outils).
+- [x] Réimport `.odt` (*round-trip* avec nettoyage des styles locaux bricolés).
+- [x] Sas d'import `.docx` unidirectionnel (décontamination).
+- [x] Médias AVIF / AVIF animés avec fallback PNG cliquable et QR-code sur papier.
 
-## Phase 5 — Feuilles de Calcul Intégrées (`calc_model`)
-- [ ] Modèle dimensionnel nommé (style Lotus Improv).
-- [ ] Évaluateur de formules lisibles avec graphe de dépendances DAG et stockage creux.
-- [ ] Rendu tabulaire sémantique dans les 4 vues.
+## Phase 5 — Feuilles de Calcul Intégrées (`calc_model`), Listes Typées & Sas `.xlsx`/`.ods` (v1.0)
+- [x] Modèle dimensionnel nommé (style Lotus Improv).
+- [x] Évaluateur de formules lisibles avec graphe de dépendances DAG et stockage creux (`gridcraft` L0/L1).
+- [x] Rendu tabulaire sémantique dans les 4 vues.
+- [x] **Listes structurées typées (`model/lists.rs`, inspiration Grist, zéro SQLite) :** colonnes typées en JSON dans `document.json`, filtres/tris/regroupements côté projection, rendu tableau (A4 / 16:9) et fiches lisibles (ePub 3 / Portrait 9:16), agrégats `LIST_SUM`/`LIST_AVG`/`LIST_MIN`/`LIST_MAX`/`LIST_COUNT` utilisables dans `calc_model` et en ligne.
+- [x] **Sas d'import multi-tableaux `.xlsx` / `.ods` (`craft-ods` + `gridcraft-xlsx`) :** détection des tables nommées + îlots contigus, sélection utilisateur, 3 destinations (`Table`, `StructuredList`, promotion assistée `CalcModel`), Undo atomique via `Command::InsertBlocks`.
+- [x] **Stabilisation v1.0 :** *hostile-input sweep* étendu aux parseurs `.xlsx`/`.ods` (bombes `number-rows-repeated`, ZIP/XML invalides) ; mesure `sync_dom` sur 55 pages A4 (`scroll-only tick` isolé à `0.0002 ms/tic` ; reconstruction DOM complète `full sync_dom` mesurée à `5368.69 ms` en profil `dev` dont `4839.24 ms` dans `doc.resolve(0.0)`).
+- [ ] **Optimisation `sync_dom` sur documents longs :** mise à jour DOM incrémentale pour éliminer la reconstruction complète (ciblé v1.1).
+
+### Note de cadrage — Modèle & Sources (13 déc. 2026)
+- **Inspiration UX & modèle :**
+  - **Decipad** *(open-source MIT)* : cohabitation prose + blocs de calcul nommés, *broadcasting* sur dimensions partagées, unités et insertion inline (`{Marge.Total}`) au fil du texte.
+  - **Causal / Pigment** : formules globales par variables nommées et pivotage fluide sur la **projection** sans muter le modèle sous-jacent.
+  - **Quantrix / Lotus Improv** : séparation stricte Dimensions / Items / Formules / Vues.
+- **Socle Rust :** réutiliser les couches **L0/L1 de `storytold/gridcraft`** (`numfmt`, `math`, `functions` — 500+ fonctions, `MIT OR Apache-2.0`) + un **DAG sparse** sur mesure dans `odv-core` (sans importer le moteur de grille `A1:B14` en bloc).
+- **Stratégie d'import `.xlsx` / `.ods` (Option C hybride — sas multi-tableaux type assistant CSV, via `craft-ods` et `gridcraft/crates/xlsx`) :**
+  - **Détection multi-tableaux par feuille :** repérer les tables structurées nommées (`<tablePart>` `.xlsx`, plages `.ods`) et les îlots contigus (séparés par lignes/colonnes vides) afin que l'utilisateur coche le ou les tableaux à importer.
+  - **3 destinations explicites par tableau sélectionné :**
+    1. **Tableau sémantique simple :** valeurs calculées figées, sans moteur Excel.
+    2. **Liste structurée typée (mini-base frugale) :** enregistrements + colonnes typées en JSON dans `document.json`, filtres/tris/regroupements côté projection, rendu tableau (A4) ou fiches (portrait/ePub), utilisable comme source d'agrégats pour `calc_model` (sans SQLite ni SGBD lourd).
+    3. **Bloc `calc_model` (Lotus Improv) :** promotion assistée lorsque le tableau est régulier, avec confirmation par l'utilisateur des dimensions nommées et des formules globales.
