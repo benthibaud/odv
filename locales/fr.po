@@ -20,3 +20,372 @@ msgstr "Vue Écran"
 
 msgid "Press F2 to switch view, Esc to quit."
 msgstr "Appuyez sur F2 pour changer de vue, Échap pour quitter."
+
+msgid "Mind Map (h1-h5)"
+msgstr "Carte Mentale (h1-h5)"
+
+msgid "F2: view | PgUp/PgDn: slide | F5: 16:9/Mobile | F6: notes | F7: spell | Ctrl+S: save | Ctrl+E: HTML | Ctrl+P: PDF"
+msgstr "F2 : vue | PgPréc/PgSuiv : écran | F5 : 16:9/Mobile | F6 : notes | F7 : ortho | Ctrl+S : enregistrer | Ctrl+E : HTML | Ctrl+P : PDF"
+
+msgid "F2: view | F5: A4/Letter | F7: spell | Ctrl+S: save | Ctrl+Enter: page break | Ctrl+P: PDF | Ctrl+B/I | Ctrl+Z/Y | Ctrl+C/V"
+msgstr "F2 : vue | F5 : A4/Letter | F7 : ortho | Ctrl+S : enregistrer | Ctrl+Entrée : saut de page | Ctrl+P : PDF | Ctrl+B/I | Ctrl+Z/Y | Ctrl+C/V"
+
+msgid "F2: view | Tab/Enter/F4: mind map | F7: spell | Ctrl+S: save | Shift+Left/Right: select | Ctrl+B/I | Ctrl+Z/Y | Ctrl+C/V"
+msgstr "F2 : vue | Tab/Entrée/F4 : carte | F7 : ortho | Ctrl+S : enregistrer | Shift+←/→ : sélect. | Ctrl+B/I | Ctrl+Z/Y | Ctrl+C/V"
+
+msgid "Unsaved"
+msgstr "Non enregistré"
+
+msgid "Saved"
+msgstr "Enregistré"
+
+msgid "Save error"
+msgstr "Erreur d'enregistrement"
+
+msgid "Unsaved changes. Save before quitting?"
+msgstr "Modifications non enregistrées. Enregistrer avant de quitter ?"
+
+msgid "Save & Quit (Ctrl+S)"
+msgstr "Enregistrer et quitter (Ctrl+S)"
+
+msgid "Discard & Quit (Q)"
+msgstr "Quitter sans enregistrer (Q)"
+
+msgid "Cancel (Esc)"
+msgstr "Annuler (Échap)"
+
+msgid "Spell check: on"
+msgstr "Orthographe : activée"
+
+msgid "Spell check: off"
+msgstr "Orthographe : désactivée"
+
+msgid "Sub-branch"
+msgstr "Sous-branche"
+
+msgid "New branch"
+msgstr "Nouvelle branche"
+
+msgid "1. Vision & Single Source"
+msgstr "1. Vision & Source Unique"
+
+msgid "Key idea: one document, 4 views"
+msgstr "Idée clé : un seul document, 4 vues"
+
+msgid "Click any block to edit it. Ctrl+B toggles semantic bold."
+msgstr "Cliquez sur n'importe quel bloc pour le modifier. Ctrl+B passe le bloc en gras sémantique."
+
+msgid "1.1. AST Editing Prototype in Blitz"
+msgstr "1.1. Prototype d'édition AST dans Blitz"
+
+msgid "F2 switches Document / Mind Map / Presentation"
+msgstr "F2 alterne Document / Carte Mentale / Présentation"
+
+msgid "Try accents, Ctrl+Z/Y, Ctrl+C/V and Ctrl+S."
+msgstr "Testez les accents (é, è, à, ç, ê), Ctrl+Z/Y, Ctrl+C/V et Ctrl+S."
+
+msgid "Cannot merge blocks with incompatible visibility scopes (GDPR protection)"
+msgstr "Fusion refusée : portées de visibilité incompatibles (protection RGPD)"
+
+msgid "Untitled"
+msgstr "Sans titre"
+
+msgid "Toolbar"
+msgstr "Barre d'outils"
+
+msgid "Open"
+msgstr "Ouvrir"
+
+msgid "Save"
+msgstr "Enregistrer"
+
+msgid "Save As"
+msgstr "Enregistrer sous"
+
+msgid "Document"
+msgstr "Document"
+
+msgid "Mind Map"
+msgstr "Carte Mentale"
+
+msgid "Screen"
+msgstr "Écran"
+
+msgid "Notes"
+msgstr "Notes"
+
+msgid "Spell"
+msgstr "Ortho"
+
+msgid "Inspector"
+msgstr "Inspecteur"
+
+msgid "Document Metadata"
+msgstr "Métadonnées du document"
+
+msgid "Title"
+msgstr "Titre"
+
+msgid "Document title"
+msgstr "Titre du document"
+
+msgid "Author"
+msgstr "Auteur"
+
+msgid "Author name"
+msgstr "Nom de l'auteur"
+
+msgid "Language"
+msgstr "Langue"
+
+msgid "Template"
+msgstr "Gabarit"
+
+msgid "Active Block & GDPR"
+msgstr "Bloc actif & RGPD"
+
+msgid "Block type"
+msgstr "Type de bloc"
+
+msgid "Visibility scope"
+msgstr "Portée de visibilité"
+
+msgid "All"
+msgstr "Tout"
+
+msgid "Print only"
+msgstr "Impression seule"
+
+msgid "Web only"
+msgstr "Web seul"
+
+msgid "ePub only"
+msgstr "ePub seul"
+
+msgid "Screen only"
+msgstr "Écran seul"
+
+msgid "Mind Map only"
+msgstr "Carte seule"
+
+msgid "GDPR: physically purged from HTML, ePub and Screen exports"
+msgstr "RGPD : purgé physiquement des exports HTML, ePub et Écran"
+
+msgid "Mind Map branch note"
+msgstr "Note de branche Carte Mentale"
+
+msgid "Click to add a branch note"
+msgstr "Cliquer pour ajouter une note de branche"
+
+msgid "Select a heading to edit its Mind Map branch note"
+msgstr "Sélectionnez un titre pour éditer sa note de branche"
+
+msgid "Presenter Notes"
+msgstr "Notes présentateur"
+
+msgid "Comment / Presenter note"
+msgstr "Commentaire / Note présentateur"
+
+msgid "Click to add a speaker cue"
+msgstr "Cliquer pour ajouter une note présentateur"
+
+msgid "Speaker cue only — never printed or exported publicly"
+msgstr "Antisèche orateur uniquement — jamais imprimée ni exportée"
+
+msgid "No active block selected"
+msgstr "Aucun bloc actif sélectionné"
+
+msgid "Unsaved changes. Save before opening another file?"
+msgstr "Modifications non enregistrées. Enregistrer avant d'ouvrir un autre fichier ?"
+
+msgid "Save & Continue (Ctrl+S)"
+msgstr "Enregistrer et continuer (Ctrl+S)"
+
+msgid "Discard (Q)"
+msgstr "Ignorer (Q)"
+
+msgid "Confirm (Enter)"
+msgstr "Confirmer (Entrée)"
+
+msgid "Open document"
+msgstr "Ouvrir un document"
+
+msgid "Save document as"
+msgstr "Enregistrer le document sous"
+
+msgid "Export PDF"
+msgstr "Exporter en PDF"
+
+msgid "Export standalone HTML"
+msgstr "Exporter en HTML autonome"
+
+msgid "Export ePub"
+msgstr "Exporter en ePub"
+
+msgid "Opened"
+msgstr "Ouvert"
+
+msgid "Open error"
+msgstr "Erreur d'ouverture"
+
+msgid "Exported PDF"
+msgstr "PDF exporté"
+
+msgid "Exported HTML"
+msgstr "HTML exporté"
+
+msgid "Exported ePub"
+msgstr "ePub exporté"
+
+msgid "Export error"
+msgstr "Erreur d'export"
+
+msgid "Cancelled"
+msgstr "Annulé"
+
+msgid "Empty path"
+msgstr "Chemin vide"
+
+msgid "Heading 1"
+msgstr "Titre 1"
+
+msgid "Heading 2"
+msgstr "Titre 2"
+
+msgid "Heading 3"
+msgstr "Titre 3"
+
+msgid "Heading 4"
+msgstr "Titre 4"
+
+msgid "Heading 5"
+msgstr "Titre 5"
+
+msgid "Paragraph"
+msgstr "Paragraphe"
+
+msgid "Blockquote"
+msgstr "Citation"
+
+msgid "Bullet list"
+msgstr "Liste à puces"
+
+msgid "Numbered list"
+msgstr "Liste numérotée"
+
+msgid "Callout"
+msgstr "Encadré"
+
+msgid "Page break"
+msgstr "Saut de page"
+
+msgid "Separator"
+msgstr "Séparateur"
+
+msgid "Speaker cues"
+msgstr "Commentaires orateur"
+
+msgid "Detailed script"
+msgstr "Discours rédigé"
+
+msgid "(No presenter notes for this screen)"
+msgstr "(Aucune note présentateur pour cet écran)"
+
+msgid "Presentation"
+msgstr "Présentation"
+
+msgid "Screen ratio"
+msgstr "Format d'écran"
+
+msgid "Slide transition"
+msgstr "Transition d'écran"
+
+msgid "List reveal"
+msgstr "Apparition des listes"
+
+msgid "None"
+msgstr "Aucune"
+
+msgid "Fade"
+msgstr "Fondu"
+
+msgid "Push left"
+msgstr "Glissement gauche"
+
+msgid "Push up"
+msgstr "Glissement haut"
+
+msgid "Zoom in"
+msgstr "Zoom avant"
+
+msgid "Uncover"
+msgstr "Découvrir"
+
+msgid "Wipe"
+msgstr "Balayage"
+
+msgid "All at once"
+msgstr "Tout afficher"
+
+msgid "Fade step"
+msgstr "Fondu progressif"
+
+msgid "Slide up"
+msgstr "Montée progressive"
+
+msgid "Highlight"
+msgstr "Mise en avant"
+
+msgid "← / → / Space: navigate | R: 16:9 / Portrait"
+msgstr "← / → / Espace : navigation | R : 16:9 / Portrait"
+
+msgid "Print"
+msgstr "Imprimer"
+
+msgid "Printing..."
+msgstr "Impression en cours..."
+
+msgid "Printed"
+msgstr "Imprimé"
+
+msgid "Print error"
+msgstr "Erreur d'impression"
+
+msgid "No print spooler available"
+msgstr "Aucun spouleur d'impression disponible"
+
+msgid "Media"
+msgstr "Média"
+
+msgid "Calculation"
+msgstr "Calcul"
+
+msgid "Table"
+msgstr "Tableau"
+
+msgid "Structured List"
+msgstr "Liste structurée"
+
+msgid "Simple Table"
+msgstr "Tableau simple"
+
+msgid "Calc Model"
+msgstr "Modèle de calcul"
+
+msgid "Spreadsheet Import"
+msgstr "Import tableur"
+
+msgid "Import Selected"
+msgstr "Importer la sélection"
+
+msgid "Cancel"
+msgstr "Annuler"
+
+msgid "No tables selected"
+msgstr "Aucun tableau sélectionné"
+
+msgid "Imported tables"
+msgstr "Tableaux importés"
+
+msgid "Import error"
+msgstr "Erreur d'import"

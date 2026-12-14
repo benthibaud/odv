@@ -10,13 +10,209 @@
     --space-s: 0.75rem;
     --space-m: 1.25rem;
     --space-l: 2rem;
+    --chrome-bg: #f8fafc;
+    --chrome-surface: #ffffff;
+    --chrome-ink: #0f172a;
+    --chrome-muted: #475569;
+    --chrome-border: #cbd5e1;
+    --chrome-accent: #1d4ed8;
+    --chrome-accent-soft: #dbeafe;
 }
 
 body {
     margin: 0;
-    padding: var(--space-l);
+    padding: 0;
     font-family: var(--font-sans);
     line-height: 1.55;
+}
+
+main#odv-main {
+    padding-top: 60px;
+}
+
+main#odv-main.odv-with-inspector {
+    padding-right: 316px;
+}
+
+#odv-main .odv-toolbar {
+    display: none;
+}
+
+.odv-fixed-toolbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 44px;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    box-sizing: border-box;
+    background: var(--chrome-bg);
+    color: var(--chrome-ink);
+    border-bottom: 1px solid var(--chrome-border);
+    font-size: 0.82rem;
+}
+
+.odv-tb-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.odv-tb-spacer {
+    flex: 1;
+}
+
+.odv-tb-btn {
+    padding: 4px 8px;
+    border: 1px solid var(--chrome-border);
+    border-radius: 4px;
+    background: var(--chrome-surface);
+    color: var(--chrome-ink);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.odv-tb-btn.odv-tb-active {
+    background: var(--chrome-accent);
+    border-color: var(--chrome-accent);
+    color: #ffffff;
+}
+
+.odv-doc-name {
+    font-weight: 600;
+    color: var(--chrome-muted);
+    margin-right: 4px;
+}
+
+.odv-inspector {
+    position: fixed;
+    top: 44px;
+    right: 0;
+    bottom: 0;
+    width: 300px;
+    z-index: 90;
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 12px 14px;
+    background: var(--chrome-bg);
+    color: var(--chrome-ink);
+    border-left: 1px solid var(--chrome-border);
+    font-size: 0.84rem;
+}
+
+.odv-insp-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--chrome-border);
+}
+
+.odv-insp-header h2 {
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--chrome-ink);
+}
+
+.odv-insp-section {
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--chrome-border);
+}
+
+.odv-insp-section h3 {
+    margin: 0 0 8px 0;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--chrome-muted);
+}
+
+.odv-insp-row {
+    margin-bottom: 8px;
+}
+
+.odv-insp-label {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--chrome-muted);
+}
+
+.odv-insp-input {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    padding: 5px 8px;
+    border: 1px solid var(--chrome-border);
+    border-radius: 4px;
+    background: var(--chrome-surface);
+    color: var(--chrome-ink);
+    font-size: 0.82rem;
+    min-height: 28px;
+    cursor: text;
+}
+
+.odv-insp-input.odv-insp-focused {
+    border-color: var(--chrome-accent);
+    outline: 2px solid var(--chrome-accent-soft);
+}
+
+.odv-insp-placeholder {
+    color: var(--chrome-muted);
+    font-style: italic;
+}
+
+.odv-insp-kind {
+    margin: 0 0 8px 0;
+    font-size: 0.82rem;
+}
+
+.odv-insp-hint {
+    margin: 6px 0 0 0;
+    font-size: 0.76rem;
+    color: var(--chrome-muted);
+}
+
+.odv-insp-warning {
+    margin: 8px 0 0 0;
+    padding: 6px 8px;
+    border-radius: 4px;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.odv-chip-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.odv-chip {
+    padding: 3px 8px;
+    border: 1px solid var(--chrome-border);
+    border-radius: 4px;
+    background: var(--chrome-surface);
+    color: var(--chrome-ink);
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.odv-chip.odv-chip-active {
+    background: var(--chrome-accent);
+    border-color: var(--chrome-accent);
+    color: #ffffff;
 }
 
 .odv-toolbar {
@@ -65,4 +261,96 @@ aside.encadre-focus, aside.rubrique-edito, aside.destinataire-fenetre {
 aside h4 {
     margin: 0 0 4px 0;
     font-size: 1rem;
+}
+
+.odv-misspelled {
+    text-decoration: none;
+    border-bottom: 2px dotted #dc2626;
+}
+
+.odv-dirty-badge {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 3px;
+    background: #fef3c7;
+    color: #92400e;
+    font-weight: 700;
+}
+
+.odv-status-msg {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 3px;
+    background: #e0f2fe;
+    color: #075985;
+    font-weight: 600;
+}
+
+.odv-confirm-banner {
+    position: fixed;
+    top: 44px;
+    left: 0;
+    right: 0;
+    z-index: 95;
+    margin: 0;
+    padding: var(--space-s) var(--space-m);
+    border-bottom: 2px solid #b91c1c;
+    background: #fef2f2;
+    color: #7f1d1d;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    font-weight: 600;
+}
+
+.odv-path-prompt {
+    position: fixed;
+    top: 44px;
+    left: 0;
+    right: 0;
+    z-index: 95;
+    margin: 0;
+    padding: var(--space-s) var(--space-m);
+    border-bottom: 2px solid var(--chrome-accent);
+    background: var(--chrome-bg);
+    color: var(--chrome-ink);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.85rem;
+}
+
+.odv-prompt-title {
+    font-weight: 700;
+}
+
+.odv-prompt-input {
+    flex: 1;
+    min-width: 240px;
+    padding: 4px 8px;
+    border: 1px solid var(--chrome-accent);
+    border-radius: 4px;
+    background: var(--chrome-surface);
+    color: var(--chrome-ink);
+    font-family: var(--font-mono);
+}
+
+.odv-confirm-btn {
+    padding: 0.35rem 0.75rem;
+    border: 1px solid #991b1b;
+    border-radius: 4px;
+    background: #ffffff;
+    color: #7f1d1d;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.odv-confirm-btn-primary {
+    background: #1d4ed8;
+    border-color: #1e40af;
+    color: #ffffff;
 }

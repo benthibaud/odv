@@ -19,3 +19,72 @@ msgstr ""
 
 msgid "Press F2 to switch view, Esc to quit."
 msgstr ""
+
+msgid "Mind Map (h1-h5)"
+msgstr ""
+
+msgid "F2: view | PgUp/PgDn: slide | F5: 16:9/Mobile | F6: notes | F7: spell | Ctrl+S: save | Ctrl+E: HTML | Ctrl+P: PDF"
+msgstr ""
+
+msgid "F2: view | F5: A4/Letter | F7: spell | Ctrl+S: save | Ctrl+Enter: page break | Ctrl+P: PDF | Ctrl+B/I | Ctrl+Z/Y | Ctrl+C/V"
+msgstr ""
+
+msgid "F2: view | Tab/Enter/F4: mind map | F7: spell | Ctrl+S: save | Shift+Left/Right: select | Ctrl+B/I | Ctrl+Z/Y | Ctrl+C/V"
+msgstr ""
+
+msgid "Unsaved"
+msgstr ""
+
+msgid "Saved"
+msgstr ""
+
+msgid "Save error"
+msgstr ""
+
+msgid "Unsaved changes. Save before quitting?"
+msgstr ""
+
+msgid "Save & Quit (Ctrl+S)"
+msgstr ""
+
+msgid "Discard & Quit (Q)"
+msgstr ""
+
+msgid "Cancel (Esc)"
+msgstr ""
+
+msgid "Spell check: on"
+msgstr ""
+
+msgid "Spell check: off"
+msgstr ""
+
+msgid "Sub-branch"
+msgstr ""
+
+msgid "New branch"
+msgstr ""
+
+msgid "1. Vision & Single Source"
+msgstr ""
+
+msgid "Key idea: one document, 4 views"
+msgstr ""
+
+msgid "Click any block to edit it. Ctrl+B toggles semantic bold."
+msgstr ""
+
+msgid "1.1. AST Editing Prototype in Blitz"
+msgstr ""
+
+msgid "F2 switches Document / Mind Map / Presentation"
+msgstr ""
+
+msgid "Try accents, Ctrl+Z/Y, Ctrl+C/V and Ctrl+S."
+msgstr ""
+
+msgid "Export ePub"
+msgstr ""
+
+msgid "Exported ePub"
+msgstr ""
