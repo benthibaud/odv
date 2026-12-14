@@ -1,0 +1,42 @@
+Open Document View (`odv`)
+Copyright (c) 2026 Ben Thibaud <b_thibaud@laposte.net>
+Licensed under the MIT License or the Apache License, Version 2.0, at your option
+(LICENSE-MIT, LICENSE-APACHE).
+
+================================================================================
+Third-Party Notices and Attributions
+================================================================================
+
+1. craft-libs (https://github.com/storytold/craft-libs)
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors.
+Licensed under the MIT License or the Apache License, Version 2.0, at your option.
+
+2. GridCraft (https://github.com/storytold/gridcraft)
+Copyright (c) 2026 ArtCraft Team and the GridCraft contributors.
+Licensed under the MIT License or the Apache License, Version 2.0, at your option.
+Note: The ArtCraft name, wordmark, and logos are trademarks of the ArtCraft Team
+and are not covered by the MIT or Apache-2.0 license.
+
+3. Unicode CLDR Regional Format Data (via gridcraft-core)
+Source: https://github.com/unicode-org/cldr-json
+Copyright © 2015-2024 Unicode, Inc.
+Licensed under the Unicode License v3 (SPDX: Unicode-3.0).
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of data files and any associated documentation (the "Data Files") or software
+and any associated documentation (the "Software") to deal in the Data Files
+or Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, and/or sell copies of the Data
+Files or Software, and to permit persons to whom the Data Files or Software
+are furnished to do so, provided that either (a) this copyright and permission
+notice appear with all copies of the Data Files or Software, or (b) this
+copyright and permission notice appear in associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+4. jpeg-encoder / Independent JPEG Group (via craft-image-codecs)
+Declared license: (MIT OR Apache-2.0) AND IJG.
+This software is based in part on the work of the Independent JPEG Group.

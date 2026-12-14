@@ -59,6 +59,34 @@ pub fn png_fallback_entry_name(id: &str) -> String {
     format!("{id}.png")
 }
 
+/// Sanitize an arbitrary file stem into a valid media identifier accepted by [`validate_media_id`].
+pub fn sanitize_media_id_stem(stem: &str) -> String {
+    let mut out = String::new();
+    let mut prev_underscore = false;
+    for ch in stem.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' {
+            out.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if ch == '_' || ch.is_whitespace() || ch == '.' {
+            if !out.is_empty() && !prev_underscore {
+                out.push('_');
+                prev_underscore = true;
+            }
+        } else if !out.is_empty() && !prev_underscore {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() || out == "." || out == ".." {
+        "media".to_string()
+    } else {
+        out
+    }
+}
+
 /// Encode raw RGBA8 pixels into pure-Rust AVIF + static PNG fallback.
 pub fn encode_rgba8_to_avif_and_png(
     width: u32,

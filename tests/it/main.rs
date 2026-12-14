@@ -1489,3 +1489,218 @@ fn contract_spreadsheet_airlock_xlsx_and_ods_multi_tables_three_destinations() {
     assert_eq!(editor.apply(Command::Undo), CommandOutcome::Applied);
     assert_eq!(editor.document().blocks.len(), initial_count);
 }
+
+fn unquote_po_string(raw: &str) -> String {
+    let mut out = String::new();
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn parse_po_catalog(po: &str) -> (std::collections::HashMap<String, String>, Vec<String>) {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Section {
+        None,
+        MsgId,
+        MsgStr,
+    }
+    let mut entries = std::collections::HashMap::new();
+    let mut duplicates = Vec::new();
+    let mut cur_id = String::new();
+    let mut cur_str = String::new();
+    let mut has_id = false;
+    let mut section = Section::None;
+
+    let flush = |has_id: &mut bool,
+                 cur_id: &mut String,
+                 cur_str: &mut String,
+                 entries: &mut std::collections::HashMap<String, String>,
+                 duplicates: &mut Vec<String>| {
+        if *has_id {
+            if entries.contains_key(cur_id.as_str()) {
+                duplicates.push(cur_id.clone());
+            } else {
+                entries.insert(cur_id.clone(), cur_str.clone());
+            }
+            cur_id.clear();
+            cur_str.clear();
+            *has_id = false;
+        }
+    };
+
+    for raw_line in po.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            flush(
+                &mut has_id,
+                &mut cur_id,
+                &mut cur_str,
+                &mut entries,
+                &mut duplicates,
+            );
+            section = Section::None;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("msgid ") {
+            flush(
+                &mut has_id,
+                &mut cur_id,
+                &mut cur_str,
+                &mut entries,
+                &mut duplicates,
+            );
+            let inner = rest.trim();
+            if let Some(s) = inner.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                cur_id.push_str(&unquote_po_string(s));
+            }
+            has_id = true;
+            section = Section::MsgId;
+        } else if let Some(rest) = line.strip_prefix("msgstr ") {
+            let inner = rest.trim();
+            if let Some(s) = inner.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                cur_str.push_str(&unquote_po_string(s));
+            }
+            section = Section::MsgStr;
+        } else if let Some(s) = line.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+            match section {
+                Section::MsgId => cur_id.push_str(&unquote_po_string(s)),
+                Section::MsgStr => cur_str.push_str(&unquote_po_string(s)),
+                Section::None => {}
+            }
+        }
+    }
+    flush(
+        &mut has_id,
+        &mut cur_id,
+        &mut cur_str,
+        &mut entries,
+        &mut duplicates,
+    );
+    (entries, duplicates)
+}
+
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    if let Ok(read_dir) = std::fs::read_dir(dir) {
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_rs_files(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+}
+
+fn extract_tr_literals(src: &str) -> Vec<String> {
+    let bytes = src.as_bytes();
+    let mut keys = Vec::new();
+    let mut i = 0usize;
+    while i + 3 < bytes.len() {
+        let is_boundary = i == 0
+            || !(bytes[i - 1].is_ascii_alphanumeric()
+                || bytes[i - 1] == b'_'
+                || bytes[i - 1] == b'.');
+        if is_boundary && bytes[i] == b't' && bytes[i + 1] == b'r' {
+            let mut j = i + 2;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'(' {
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'"' {
+                    j += 1;
+                    let mut raw = String::new();
+                    let mut escaped = false;
+                    while j < bytes.len() {
+                        let ch = src[j..].chars().next().unwrap_or('\0');
+                        let clen = ch.len_utf8();
+                        if escaped {
+                            raw.push('\\');
+                            raw.push(ch);
+                            escaped = false;
+                            j += clen;
+                        } else if ch == '\\' {
+                            escaped = true;
+                            j += clen;
+                        } else if ch == '"' {
+                            keys.push(unquote_po_string(&raw));
+                            j += clen;
+                            break;
+                        } else {
+                            raw.push(ch);
+                            j += clen;
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        i += src[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    keys
+}
+
+#[test]
+fn contract_i18n_fr_po_covers_all_tr_calls_without_duplicates() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("workspace root");
+    let po_content =
+        std::fs::read_to_string(root.join("locales/fr.po")).expect("read locales/fr.po");
+    let (catalog, duplicates) = parse_po_catalog(&po_content);
+    assert!(
+        duplicates.is_empty(),
+        "Duplicate msgids in locales/fr.po: {duplicates:?}"
+    );
+
+    let empty_translations: Vec<&String> = catalog
+        .iter()
+        .filter(|(k, v)| !k.is_empty() && v.trim().is_empty())
+        .map(|(k, _)| k)
+        .collect();
+    assert!(
+        empty_translations.is_empty(),
+        "Empty msgstr entries in locales/fr.po: {empty_translations:?}"
+    );
+
+    let mut rs_files = Vec::new();
+    collect_rs_files(&root.join("crates/odv-core/src"), &mut rs_files);
+    collect_rs_files(&root.join("crates/odv-ui/src"), &mut rs_files);
+    assert!(!rs_files.is_empty());
+
+    let mut missing = Vec::new();
+    for path in rs_files {
+        let src = std::fs::read_to_string(&path).expect("read rs source");
+        for key in extract_tr_literals(&src) {
+            if !catalog.contains_key(&key) && !missing.contains(&key) {
+                missing.push(key);
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "Missing fr.po translations for tr(...) keys: {missing:?}"
+    );
+}

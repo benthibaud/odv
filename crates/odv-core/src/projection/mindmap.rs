@@ -333,7 +333,7 @@ fn render_mindmap_tree_html_with_badges(
         let title_html = if is_active && let Some(pos) = caret_offset {
             let clamped = clamp_char(&item.title, pos);
             format!(
-                "{}<mark class=\"odv-caret\">|</mark>{}",
+                "{}<span class=\"odv-caret\"></span>{}",
                 escape_html(&item.title[..clamped]),
                 escape_html(&item.title[clamped..])
             )

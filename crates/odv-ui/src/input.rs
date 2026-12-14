@@ -22,6 +22,18 @@ pub enum InspectorField {
     DocLanguage,
     BranchNote,
     PresenterNote,
+    MediaAlt,
+    MediaPaperUrl,
+    TableTitle,
+    TableHeader,
+    TableCell,
+    ListTitle,
+    ListColLabel,
+    ListCell,
+    CalcTitle,
+    CalcMetricName,
+    CalcFormula,
+    CalcInputValue,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +53,7 @@ pub enum AppAction {
     ExportHtml,
     ExportPdf,
     ExportEpub,
+    ExportOdt,
     PrintPdf,
     Copy,
     Paste,
@@ -53,6 +66,17 @@ pub enum AppAction {
     PrevSlide,
     UnfocusInspector,
     FocusInspectorField(InspectorField),
+    InsertMediaDialog,
+    InsertTable,
+    InsertStructuredList,
+    InsertCalc,
+    InspectorRowPrev,
+    InspectorRowNext,
+    InspectorColPrev,
+    InspectorColNext,
+    RemoveActiveRichRow,
+    RemoveActiveRichCol,
+    CycleActiveListColType,
 }
 
 #[derive(Debug, Clone)]
@@ -111,9 +135,15 @@ pub fn translate_key(
     match key {
         Key::Named(NamedKey::Escape) => KeyOutcome::App(AppAction::RequestQuit),
         Key::Named(NamedKey::F2) => KeyOutcome::App(AppAction::CycleView),
-        Key::Named(NamedKey::F3) => KeyOutcome::Core(Command::TriggerAutoText {
-            catalog: Arc::clone(autotexts),
-        }),
+        Key::Named(NamedKey::F3) => {
+            if active_view == ViewMode::Epub {
+                KeyOutcome::Ignored
+            } else {
+                KeyOutcome::Core(Command::TriggerAutoText {
+                    catalog: Arc::clone(autotexts),
+                })
+            }
+        }
         Key::Named(NamedKey::F4) => {
             if active_view == ViewMode::MindMap {
                 KeyOutcome::Core(Command::ToggleHeadingCollapsed)
@@ -160,7 +190,13 @@ pub fn translate_key(
         Key::Named(NamedKey::End) => KeyOutcome::Core(Command::MoveEnd {
             extend_selection: shift,
         }),
-        Key::Named(NamedKey::Delete) => KeyOutcome::Core(Command::DeleteForward),
+        Key::Named(NamedKey::Delete) => {
+            if active_view == ViewMode::Epub {
+                KeyOutcome::Ignored
+            } else {
+                KeyOutcome::Core(Command::DeleteForward)
+            }
+        }
         Key::Named(NamedKey::ArrowUp) => {
             KeyOutcome::Core(if ctrl && active_view == ViewMode::MindMap {
                 Command::MoveActiveBranch { up: true }
@@ -175,24 +211,37 @@ pub fn translate_key(
                 Command::MoveDown { mode: active_view }
             })
         }
-        Key::Named(NamedKey::Backspace) => KeyOutcome::Core(Command::Backspace),
-        Key::Named(NamedKey::Enter) => KeyOutcome::Core(if ctrl {
-            let target = if active_view == ViewMode::Presentation {
-                BreakTarget::Screen
+        Key::Named(NamedKey::Backspace) => {
+            if active_view == ViewMode::Epub {
+                KeyOutcome::Ignored
             } else {
-                BreakTarget::Print
-            };
-            Command::InsertPageBreak { target }
-        } else if active_view == ViewMode::MindMap {
-            Command::AddMindMapSibling {
-                default_title: tr("New branch"),
+                KeyOutcome::Core(Command::Backspace)
             }
-        } else {
-            Command::SplitBlock
-        }),
-        Key::Character(ch) if ctrl => translate_ctrl_char(ch.as_str(), shift),
+        }
+        Key::Named(NamedKey::Enter) => {
+            if active_view == ViewMode::Epub {
+                KeyOutcome::Ignored
+            } else {
+                KeyOutcome::Core(if ctrl {
+                    let target = if active_view == ViewMode::Presentation {
+                        BreakTarget::Screen
+                    } else {
+                        BreakTarget::Print
+                    };
+                    Command::InsertPageBreak { target }
+                } else if active_view == ViewMode::MindMap {
+                    Command::AddMindMapSibling {
+                        default_title: tr("New branch"),
+                    }
+                } else {
+                    Command::SplitBlock
+                })
+            }
+        }
+        Key::Character(ch) if ctrl => translate_ctrl_char(ch.as_str(), shift, active_view),
         _ => {
             if !ctrl
+                && active_view != ViewMode::Epub
                 && let Some(s) = text
                 && !s.is_empty()
                 && !s.chars().all(char::is_control)
@@ -242,17 +291,26 @@ fn translate_inspector_key(key: &Key, text: Option<&str>, ctrl: bool, shift: boo
     }
 }
 
-fn translate_ctrl_char(ch: &str, shift: bool) -> KeyOutcome {
+fn translate_ctrl_char(ch: &str, shift: bool, active_view: ViewMode) -> KeyOutcome {
+    let readonly = active_view == ViewMode::Epub;
     match ch {
         "a" | "A" => KeyOutcome::Core(if shift {
             Command::SelectAllInBlock
         } else {
             Command::SelectAllDocument
         }),
-        "b" | "B" => KeyOutcome::Core(Command::ToggleStrong),
+        "b" | "B" => {
+            if readonly {
+                KeyOutcome::Ignored
+            } else {
+                KeyOutcome::Core(Command::ToggleStrong)
+            }
+        }
         "i" | "I" => {
             if shift {
                 KeyOutcome::App(AppAction::ToggleInspector)
+            } else if readonly {
+                KeyOutcome::Ignored
             } else {
                 KeyOutcome::Core(Command::ToggleEmphasis)
             }
@@ -279,9 +337,17 @@ fn translate_ctrl_char(ch: &str, shift: bool) -> KeyOutcome {
                 KeyOutcome::App(AppAction::ExportPdf)
             }
         }
-        "0" => KeyOutcome::Core(Command::SetActiveBlockHeading { level: None }),
+        "0" => {
+            if readonly {
+                KeyOutcome::Ignored
+            } else {
+                KeyOutcome::Core(Command::SetActiveBlockHeading { level: None })
+            }
+        }
         "1" | "2" | "3" | "4" | "5" => {
-            if let Ok(lvl) = ch.parse::<u8>() {
+            if readonly {
+                KeyOutcome::Ignored
+            } else if let Ok(lvl) = ch.parse::<u8>() {
                 KeyOutcome::Core(Command::SetActiveBlockHeading { level: Some(lvl) })
             } else {
                 KeyOutcome::Ignored
@@ -290,7 +356,13 @@ fn translate_ctrl_char(ch: &str, shift: bool) -> KeyOutcome {
         "z" | "Z" => KeyOutcome::Core(Command::Undo),
         "y" | "Y" => KeyOutcome::Core(Command::Redo),
         "c" | "C" => KeyOutcome::App(AppAction::Copy),
-        "v" | "V" => KeyOutcome::App(AppAction::Paste),
+        "v" | "V" => {
+            if readonly {
+                KeyOutcome::Ignored
+            } else {
+                KeyOutcome::App(AppAction::Paste)
+            }
+        }
         _ => KeyOutcome::Ignored,
     }
 }
@@ -304,9 +376,11 @@ pub fn translate_chrome_id(id: &str) -> Option<ChromeAction> {
         "odv-btn-print" => ChromeAction::App(AppAction::PrintPdf),
         "odv-btn-export-html" => ChromeAction::App(AppAction::ExportHtml),
         "odv-btn-export-epub" => ChromeAction::App(AppAction::ExportEpub),
+        "odv-btn-export-odt" => ChromeAction::App(AppAction::ExportOdt),
         "odv-btn-view-doc" => ChromeAction::App(AppAction::SwitchView(ViewMode::Document)),
         "odv-btn-view-mm" => ChromeAction::App(AppAction::SwitchView(ViewMode::MindMap)),
         "odv-btn-view-slide" => ChromeAction::App(AppAction::SwitchView(ViewMode::Presentation)),
+        "odv-btn-view-epub" => ChromeAction::App(AppAction::SwitchView(ViewMode::Epub)),
         "odv-btn-bold" => ChromeAction::Core(Command::ToggleStrong),
         "odv-btn-italic" => ChromeAction::Core(Command::ToggleEmphasis),
         "odv-btn-undo" => ChromeAction::Core(Command::Undo),
@@ -373,6 +447,61 @@ pub fn translate_chrome_id(id: &str) -> Option<ChromeAction> {
         "odv-insp-presenter-note" => ChromeAction::App(AppAction::FocusInspectorField(
             InspectorField::PresenterNote,
         )),
+        "odv-btn-insert-media" => ChromeAction::App(AppAction::InsertMediaDialog),
+        "odv-btn-insert-table" => ChromeAction::App(AppAction::InsertTable),
+        "odv-btn-insert-list" => ChromeAction::App(AppAction::InsertStructuredList),
+        "odv-btn-insert-calc" => ChromeAction::App(AppAction::InsertCalc),
+        "odv-insp-media-alt" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::MediaAlt))
+        }
+        "odv-insp-media-url" => ChromeAction::App(AppAction::FocusInspectorField(
+            InspectorField::MediaPaperUrl,
+        )),
+        "odv-insp-table-title" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::TableTitle))
+        }
+        "odv-insp-table-header" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::TableHeader))
+        }
+        "odv-insp-table-cell" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::TableCell))
+        }
+        "odv-table-add-row" => ChromeAction::Core(Command::AddActiveTableRow),
+        "odv-table-del-row" => ChromeAction::App(AppAction::RemoveActiveRichRow),
+        "odv-table-add-col" => ChromeAction::Core(Command::AddActiveTableColumn),
+        "odv-table-del-col" => ChromeAction::App(AppAction::RemoveActiveRichCol),
+        "odv-insp-list-title" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::ListTitle))
+        }
+        "odv-insp-list-col-label" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::ListColLabel))
+        }
+        "odv-insp-list-cell" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::ListCell))
+        }
+        "odv-list-add-record" => ChromeAction::Core(Command::AddActiveListRecord),
+        "odv-list-del-record" => ChromeAction::App(AppAction::RemoveActiveRichRow),
+        "odv-list-add-col" => ChromeAction::Core(Command::AddActiveListColumn),
+        "odv-list-cycle-col-type" => ChromeAction::App(AppAction::CycleActiveListColType),
+        "odv-insp-calc-title" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::CalcTitle))
+        }
+        "odv-insp-calc-metric-name" => ChromeAction::App(AppAction::FocusInspectorField(
+            InspectorField::CalcMetricName,
+        )),
+        "odv-insp-calc-formula" => {
+            ChromeAction::App(AppAction::FocusInspectorField(InspectorField::CalcFormula))
+        }
+        "odv-insp-calc-value" => ChromeAction::App(AppAction::FocusInspectorField(
+            InspectorField::CalcInputValue,
+        )),
+        "odv-calc-add-metric" => ChromeAction::Core(Command::AddActiveCalcMetric),
+        "odv-calc-add-formula" => ChromeAction::Core(Command::AddActiveCalcFormulaMetric),
+        "odv-calc-add-dim-item" => ChromeAction::Core(Command::AddActiveCalcDimensionItem),
+        "odv-insp-row-prev" => ChromeAction::App(AppAction::InspectorRowPrev),
+        "odv-insp-row-next" => ChromeAction::App(AppAction::InspectorRowNext),
+        "odv-insp-col-prev" => ChromeAction::App(AppAction::InspectorColPrev),
+        "odv-insp-col-next" => ChromeAction::App(AppAction::InspectorColNext),
         "odv-vis-all" => ChromeAction::Core(Command::SetActiveBlockVisibility {
             visibility: Visibility::All,
         }),
@@ -415,10 +544,21 @@ pub fn translate_chrome_id(id: &str) -> Option<ChromeAction> {
     Some(action)
 }
 
+#[cfg(test)]
 pub fn inspector_edit_to_command(
     field: InspectorField,
     current_value: &str,
     op: InspectorEditOp,
+) -> Option<Command> {
+    inspector_edit_to_command_at(field, current_value, op, 0, 0)
+}
+
+pub fn inspector_edit_to_command_at(
+    field: InspectorField,
+    current_value: &str,
+    op: InspectorEditOp,
+    row: usize,
+    col: usize,
 ) -> Option<Command> {
     let mut next = current_value.to_string();
     match op {
@@ -436,6 +576,40 @@ pub fn inspector_edit_to_command(
         },
         InspectorField::PresenterNote => Command::SetActiveBlockPresenterNote {
             note: (!next.trim().is_empty()).then_some(next),
+        },
+        InspectorField::MediaAlt => Command::SetActiveMediaAlt { alt: next },
+        InspectorField::MediaPaperUrl => Command::SetActiveMediaPaperUrl {
+            paper_url: (!next.trim().is_empty()).then_some(next),
+        },
+        InspectorField::TableTitle => Command::SetActiveTableTitle {
+            title: (!next.trim().is_empty()).then_some(next),
+        },
+        InspectorField::TableHeader => Command::SetActiveTableHeader { col, value: next },
+        InspectorField::TableCell => Command::SetActiveTableCell {
+            row,
+            col,
+            value: next,
+        },
+        InspectorField::ListTitle => Command::SetActiveListTitle { title: next },
+        InspectorField::ListColLabel => Command::SetActiveListColumnLabel { col, label: next },
+        InspectorField::ListCell => Command::SetActiveListCell {
+            record: row,
+            col,
+            raw_value: next,
+        },
+        InspectorField::CalcTitle => Command::SetActiveCalcTitle { title: next },
+        InspectorField::CalcMetricName => Command::RenameActiveCalcMetric {
+            metric_idx: row,
+            name: next,
+        },
+        InspectorField::CalcFormula => Command::SetActiveCalcMetricFormula {
+            metric_idx: row,
+            formula: (!next.trim().is_empty()).then_some(next),
+        },
+        InspectorField::CalcInputValue => Command::SetActiveCalcInputValue {
+            metric_idx: row,
+            item_idx: col,
+            raw_value: next,
         },
     };
     Some(cmd)
@@ -614,5 +788,139 @@ mod tests {
             evaluate_confirm_key(&Key::Character("q".into()), false),
             QuitGuardAction::ExitNow
         );
+    }
+
+    #[test]
+    fn epub_view_chrome_and_readonly_key_guard() {
+        let catalog = Arc::new(AutoTextCatalog::default_catalog());
+        assert!(matches!(
+            translate_chrome_id("odv-btn-view-epub"),
+            Some(ChromeAction::App(AppAction::SwitchView(ViewMode::Epub)))
+        ));
+        assert!(matches!(
+            translate_chrome_id("odv-btn-export-odt"),
+            Some(ChromeAction::App(AppAction::ExportOdt))
+        ));
+
+        assert!(matches!(
+            translate_key(
+                &Key::Character("a".into()),
+                Some("a"),
+                false,
+                false,
+                ViewMode::Epub,
+                None,
+                &catalog,
+            ),
+            KeyOutcome::Ignored
+        ));
+        assert!(matches!(
+            translate_key(
+                &Key::Named(NamedKey::Backspace),
+                None,
+                false,
+                false,
+                ViewMode::Epub,
+                None,
+                &catalog,
+            ),
+            KeyOutcome::Ignored
+        ));
+        assert!(matches!(
+            translate_key(
+                &Key::Named(NamedKey::Enter),
+                None,
+                false,
+                false,
+                ViewMode::Epub,
+                None,
+                &catalog,
+            ),
+            KeyOutcome::Ignored
+        ));
+        assert!(matches!(
+            translate_key(
+                &Key::Named(NamedKey::F2),
+                None,
+                false,
+                false,
+                ViewMode::Epub,
+                None,
+                &catalog,
+            ),
+            KeyOutcome::App(AppAction::CycleView)
+        ));
+        assert!(matches!(
+            translate_key(
+                &Key::Character("s".into()),
+                None,
+                true,
+                false,
+                ViewMode::Epub,
+                None,
+                &catalog,
+            ),
+            KeyOutcome::App(AppAction::Save)
+        ));
+    }
+
+    #[test]
+    fn translates_rich_block_chrome_ids_and_inspector_edits() {
+        assert!(matches!(
+            translate_chrome_id("odv-btn-insert-media"),
+            Some(ChromeAction::App(AppAction::InsertMediaDialog))
+        ));
+        assert!(matches!(
+            translate_chrome_id("odv-btn-insert-table"),
+            Some(ChromeAction::App(AppAction::InsertTable))
+        ));
+        assert!(matches!(
+            translate_chrome_id("odv-btn-insert-list"),
+            Some(ChromeAction::App(AppAction::InsertStructuredList))
+        ));
+        assert!(matches!(
+            translate_chrome_id("odv-btn-insert-calc"),
+            Some(ChromeAction::App(AppAction::InsertCalc))
+        ));
+        assert!(matches!(
+            translate_chrome_id("odv-table-add-row"),
+            Some(ChromeAction::Core(Command::AddActiveTableRow))
+        ));
+        assert!(matches!(
+            translate_chrome_id("odv-list-cycle-col-type"),
+            Some(ChromeAction::App(AppAction::CycleActiveListColType))
+        ));
+        assert!(matches!(
+            translate_chrome_id("odv-calc-add-formula"),
+            Some(ChromeAction::Core(Command::AddActiveCalcFormulaMetric))
+        ));
+
+        assert!(matches!(
+            inspector_edit_to_command_at(
+                InspectorField::TableCell,
+                "10",
+                InspectorEditOp::InsertText("5".into()),
+                1,
+                0
+            ),
+            Some(Command::SetActiveTableCell {
+                row: 1,
+                col: 0,
+                value
+            }) if value == "105"
+        ));
+        assert!(matches!(
+            inspector_edit_to_command_at(
+                InspectorField::CalcFormula,
+                "A",
+                InspectorEditOp::Backspace,
+                2,
+                0
+            ),
+            Some(Command::SetActiveCalcMetricFormula {
+                metric_idx: 2,
+                formula: None
+            })
+        ));
     }
 }

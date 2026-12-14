@@ -14,6 +14,29 @@ authors = ["Ben Thibaud <b_thibaud@laposte.net>"]
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[workspace.dependencies]
+craft-epub = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-odf = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-docx = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-opc = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-wordmodel = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-image-codecs = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-text = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-ods = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-print = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+gridcraft-core = { git = "https://github.com/benthibaud/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
+gridcraft-numfmt = { git = "https://github.com/benthibaud/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
+gridcraft-math = { git = "https://github.com/benthibaud/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
+gridcraft-functions = { git = "https://github.com/benthibaud/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
+gridcraft-model = { git = "https://github.com/benthibaud/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
+gridcraft-xlsx = { git = "https://github.com/benthibaud/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.dev.package.vello_cpu]
 opt-level = 3
 
@@ -28,3 +51,18 @@ opt-level = 3
 
 [profile.dev.package.stylo]
 opt-level = 2
+
+[patch."https://github.com/storytold/craft-libs"]
+craft-cfb = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-csv = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-drawingml = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-math = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-odf = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-ods = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-offcrypto = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-opc = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-sheet = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-xls = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-xlsx = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-xml = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }
+craft-zip = { git = "https://github.com/benthibaud/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3" }

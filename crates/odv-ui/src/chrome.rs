@@ -3,6 +3,8 @@ use odv_core::ast::{BlockNode, ListReveal, SlideTransition, ViewMode, Visibility
 use odv_core::document_view::PaperFormat;
 use odv_core::editor::EditorState;
 use odv_core::i18n::{Locale, current_locale, tr};
+use odv_core::model::calc::{CalcModel, Coord};
+use odv_core::model::lists::ColumnType;
 use odv_core::presentation::ScreenRatio;
 use std::path::Path;
 
@@ -42,11 +44,14 @@ pub struct RenderParams<'a> {
     pub show_presenter_notes: bool,
     pub inspector_open: bool,
     pub focused_inspector: Option<InspectorField>,
+    pub inspector_row: usize,
+    pub inspector_col: usize,
     pub confirm_banner: Option<ConfirmBannerKind>,
     pub path_prompt: Option<PathPromptView<'a>>,
     pub spreadsheet_airlock: Option<SpreadsheetAirlockView<'a>>,
     pub status_message: Option<&'a str>,
     pub document_path: Option<&'a Path>,
+    pub document_page_window: Option<(usize, usize)>,
 }
 
 pub fn html_lang_code() -> &'static str {
@@ -61,6 +66,7 @@ pub fn view_label_for(view: ViewMode) -> String {
         ViewMode::Document => tr("Document View"),
         ViewMode::MindMap => tr("Mind Map (h1-h5)"),
         ViewMode::Presentation => tr("Screen View"),
+        ViewMode::Epub => tr("ePub View"),
         _ => tr("Document View"),
     }
 }
@@ -73,6 +79,7 @@ pub fn toolbar_hint_for(view: ViewMode) -> String {
         ViewMode::Document => tr(
             "F2: view | F5: A4/Letter | F7: spell | Ctrl+S: save | Ctrl+Enter: page break | Ctrl+P: PDF | Ctrl+B/I | Ctrl+Z/Y | Ctrl+C/V",
         ),
+        ViewMode::Epub => tr("F2: view | Ctrl+Shift+E: ePub | Ctrl+S: save | F8: inspector"),
         _ => tr(
             "F2: view | Tab/Enter/F4: mind map | F7: spell | Ctrl+S: save | Shift+Left/Right: select | Ctrl+B/I | Ctrl+Z/Y | Ctrl+C/V",
         ),
@@ -105,6 +112,11 @@ fn render_fixed_toolbar(editor: &EditorState, params: &RenderParams<'_>) -> Stri
         ""
     };
     let slide_active = if params.active_view == ViewMode::Presentation {
+        " odv-tb-active"
+    } else {
+        ""
+    };
+    let epub_active = if params.active_view == ViewMode::Epub {
         " odv-tb-active"
     } else {
         ""
@@ -187,11 +199,13 @@ fn render_fixed_toolbar(editor: &EditorState, params: &RenderParams<'_>) -> Stri
 <button id=\"odv-btn-print\" class=\"odv-tb-btn\" type=\"button\">{print_lbl}</button>\
 <button id=\"odv-btn-export-html\" class=\"odv-tb-btn\" type=\"button\">HTML</button>\
 <button id=\"odv-btn-export-epub\" class=\"odv-tb-btn\" type=\"button\">ePub</button>\
+<button id=\"odv-btn-export-odt\" class=\"odv-tb-btn\" type=\"button\">ODT</button>\
 </div>\
 <div class=\"odv-tb-group\">\
 <button id=\"odv-btn-view-doc\" class=\"odv-tb-btn{doc_active}\" type=\"button\">{doc_lbl}</button>\
 <button id=\"odv-btn-view-mm\" class=\"odv-tb-btn{mm_active}\" type=\"button\">{mm_lbl}</button>\
 <button id=\"odv-btn-view-slide\" class=\"odv-tb-btn{slide_active}\" type=\"button\">{slide_lbl}</button>\
+<button id=\"odv-btn-view-epub\" class=\"odv-tb-btn{epub_active}\" type=\"button\">{epub_lbl}</button>\
 </div>\
 <div class=\"odv-tb-group\">\
 <button id=\"odv-btn-bold\" class=\"odv-tb-btn\" type=\"button\"><b>B</b></button>\
@@ -201,6 +215,12 @@ fn render_fixed_toolbar(editor: &EditorState, params: &RenderParams<'_>) -> Stri
 {format_btn}\
 {notes_btn}\
 <button id=\"odv-btn-spell\" class=\"odv-tb-btn{spell_active}\" type=\"button\">{spell_lbl}</button>\
+</div>\
+<div class=\"odv-tb-group\">\
+<button id=\"odv-btn-insert-media\" class=\"odv-tb-btn\" type=\"button\">{ins_img_lbl}</button>\
+<button id=\"odv-btn-insert-table\" class=\"odv-tb-btn\" type=\"button\">{ins_tbl_lbl}</button>\
+<button id=\"odv-btn-insert-list\" class=\"odv-tb-btn\" type=\"button\">{ins_lst_lbl}</button>\
+<button id=\"odv-btn-insert-calc\" class=\"odv-tb-btn\" type=\"button\">{ins_clc_lbl}</button>\
 </div>\
 <div class=\"odv-tb-spacer\"></div>\
 <div class=\"odv-tb-group odv-tb-status\">\
@@ -218,7 +238,12 @@ fn render_fixed_toolbar(editor: &EditorState, params: &RenderParams<'_>) -> Stri
         doc_lbl = escape_html(&tr("Document")),
         mm_lbl = escape_html(&tr("Mind Map")),
         slide_lbl = escape_html(&tr("Screen")),
+        epub_lbl = escape_html(&tr("eBook")),
         spell_lbl = escape_html(&tr("Spell")),
+        ins_img_lbl = escape_html(&tr("+ Image")),
+        ins_tbl_lbl = escape_html(&tr("+ Table")),
+        ins_lst_lbl = escape_html(&tr("+ List")),
+        ins_clc_lbl = escape_html(&tr("+ Calc")),
         file_name = escape_html(&file_label),
         insp_lbl = escape_html(&tr("Inspector")),
     )
@@ -238,7 +263,7 @@ fn render_field_box(
             escape_html(placeholder)
         )
     } else if focused {
-        format!("{}<span class=\"odv-caret\">|</span>", escape_html(value))
+        format!("{}<span class=\"odv-caret\"></span>", escape_html(value))
     } else {
         escape_html(value)
     };
@@ -296,12 +321,13 @@ fn render_inspector(editor: &EditorState, params: &RenderParams<'_>) -> String {
 
     let format_summary = match params.active_view {
         ViewMode::Presentation => match params.screen_ratio {
-            ScreenRatio::Desktop16x9 => "16:9",
-            ScreenRatio::MobilePortrait => "9:16 Mobile",
+            ScreenRatio::Desktop16x9 => "16:9".to_string(),
+            ScreenRatio::MobilePortrait => "9:16 Mobile".to_string(),
         },
+        ViewMode::Epub => tr("ePub 3 (Reflowable)"),
         _ => match params.paper_format {
-            PaperFormat::A4 => "A4 (210 × 297 mm)",
-            PaperFormat::Letter => "Letter (8.5 × 11 in)",
+            PaperFormat::A4 => "A4 (210 × 297 mm)".to_string(),
+            PaperFormat::Letter => "Letter (8.5 × 11 in)".to_string(),
         },
     };
 
@@ -455,6 +481,7 @@ fn render_inspector(editor: &EditorState, params: &RenderParams<'_>) -> String {
             &tr("Click to add a speaker cue"),
             params.focused_inspector == Some(InspectorField::PresenterNote),
         );
+        let rich_section = render_rich_block_inspector(block, params);
 
         format!(
             "<section class=\"odv-insp-section\">\
@@ -464,6 +491,7 @@ fn render_inspector(editor: &EditorState, params: &RenderParams<'_>) -> String {
 <div class=\"odv-chip-grid\">{vis_buttons}</div>\
 {gdpr_notice}\
 </section>\
+{rich_section}\
 <section class=\"odv-insp-section\">\
 <h3>{mm_title}</h3>\
 {branch_note_section}\
@@ -511,7 +539,7 @@ fn render_inspector(editor: &EditorState, params: &RenderParams<'_>) -> String {
         insp_title = escape_html(&tr("Inspector")),
         meta_title = escape_html(&tr("Document Metadata")),
         fmt_lbl = escape_html(&tr("Template")),
-        fmt = escape_html(format_summary),
+        fmt = escape_html(&format_summary),
     )
 }
 
@@ -538,7 +566,7 @@ fn render_path_prompt(prompt: &PathPromptView<'_>) -> String {
     format!(
         "<div id=\"odv-path-prompt\" class=\"odv-path-prompt\" role=\"dialog\">\
 <span class=\"odv-prompt-title\">{}</span>\
-<span class=\"odv-prompt-input\">{}<span class=\"odv-caret\">|</span></span>\
+<span class=\"odv-prompt-input\">{}<span class=\"odv-caret\"></span></span>\
 <button id=\"odv-prompt-confirm\" class=\"odv-confirm-btn odv-confirm-btn-primary\" type=\"button\">{}</button>\
 <button id=\"odv-prompt-cancel\" class=\"odv-confirm-btn\" type=\"button\">{}</button>\
 </div>\n",
@@ -584,11 +612,11 @@ fn render_spreadsheet_airlock(airlock: &SpreadsheetAirlockView<'_>) -> String {
     )
 }
 
-pub fn render_app_html(editor: &EditorState, params: RenderParams<'_>) -> String {
+pub fn render_main_inner_html(editor: &EditorState, params: &RenderParams<'_>) -> String {
     let label = view_label_for(params.active_view);
     let hint = toolbar_hint_for(params.active_view);
 
-    let inner_html = if params.active_view == ViewMode::Presentation {
+    if params.active_view == ViewMode::Presentation {
         editor.render_presentation_inner_html(
             params.active_slide,
             params.screen_ratio,
@@ -597,10 +625,21 @@ pub fn render_app_html(editor: &EditorState, params: RenderParams<'_>) -> String
             &hint,
         )
     } else if params.active_view == ViewMode::Document {
-        editor.render_document_inner_html(params.paper_format, &label, &hint)
+        editor
+            .render_document_inner_html_windowed(
+                params.paper_format,
+                &label,
+                &hint,
+                params.document_page_window,
+            )
+            .0
     } else {
         editor.render_main_inner_html(params.active_view, &label, &hint)
-    };
+    }
+}
+
+pub fn render_app_html(editor: &EditorState, params: RenderParams<'_>) -> String {
+    let inner_html = render_main_inner_html(editor, &params);
 
     let toolbar = render_fixed_toolbar(editor, &params);
     let inspector = render_inspector(editor, &params);
@@ -629,4 +668,327 @@ pub fn render_app_html(editor: &EditorState, params: RenderParams<'_>) -> String
         "<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"></head>\
 <body>{toolbar}{banner}{prompt_html}{airlock_html}{inspector}<main id=\"odv-main\"{main_cls}>{inner_html}</main></body></html>"
     )
+}
+
+fn column_type_label(col_type: &ColumnType) -> String {
+    match col_type {
+        ColumnType::Text => tr("Text"),
+        ColumnType::Number => tr("Number"),
+        ColumnType::Currency => tr("Currency"),
+        ColumnType::Date => tr("Date"),
+        ColumnType::Bool => tr("Bool"),
+        ColumnType::Choice { .. } => tr("Choice"),
+        ColumnType::Url => tr("URL"),
+    }
+}
+
+fn calc_input_display(model: &CalcModel, metric_idx: usize, item_idx: usize) -> String {
+    let Some(metric) = model.metrics.get(metric_idx) else {
+        return String::new();
+    };
+    let coord = if let Some(dim_name) = metric.dimensions.first()
+        && let Some(dim) = model.dimensions.iter().find(|d| &d.name == dim_name)
+        && let Some(item_name) = dim.items.get(item_idx)
+    {
+        Coord::from_pairs(&[(dim_name.as_str(), item_name.as_str())])
+    } else {
+        Coord::default()
+    };
+    model
+        .inputs
+        .iter()
+        .find(|entry| entry.metric == metric.name && entry.coord == coord.0)
+        .map(|entry| entry.value.format_display(None, None))
+        .unwrap_or_default()
+}
+
+fn render_axis_nav(
+    row_label: &str,
+    row: usize,
+    row_len: usize,
+    col_label: &str,
+    col: usize,
+    col_len: usize,
+) -> String {
+    let r_disp = if row_len == 0 {
+        0
+    } else {
+        row.min(row_len - 1) + 1
+    };
+    let c_disp = if col_len == 0 {
+        0
+    } else {
+        col.min(col_len - 1) + 1
+    };
+    format!(
+        "<div class=\"odv-chip-grid\">\
+<button id=\"odv-insp-row-prev\" class=\"odv-chip\" type=\"button\">◀</button>\
+<span class=\"odv-insp-hint\">{row_lbl} {r_disp}/{row_len}</span>\
+<button id=\"odv-insp-row-next\" class=\"odv-chip\" type=\"button\">▶</button>\
+<button id=\"odv-insp-col-prev\" class=\"odv-chip\" type=\"button\">◀</button>\
+<span class=\"odv-insp-hint\">{col_lbl} {c_disp}/{col_len}</span>\
+<button id=\"odv-insp-col-next\" class=\"odv-chip\" type=\"button\">▶</button>\
+</div>",
+        row_lbl = escape_html(row_label),
+        col_lbl = escape_html(col_label),
+    )
+}
+
+fn render_rich_block_inspector(block: &BlockNode, params: &RenderParams<'_>) -> String {
+    match block {
+        BlockNode::Media {
+            media_id,
+            alt,
+            paper_url,
+            ..
+        } => {
+            let alt_box = render_field_box(
+                "odv-insp-media-alt",
+                &tr("Alt text"),
+                alt,
+                &tr("Image caption / alt text"),
+                params.focused_inspector == Some(InspectorField::MediaAlt),
+            );
+            let url_box = render_field_box(
+                "odv-insp-media-url",
+                &tr("Paper URL (QR code)"),
+                paper_url.as_deref().unwrap_or(""),
+                "https://...",
+                params.focused_inspector == Some(InspectorField::MediaPaperUrl),
+            );
+            format!(
+                "<section class=\"odv-insp-section\">\
+<h3>{title}</h3>\
+<p class=\"odv-insp-hint\">{id_lbl}: <code>{mid}.avif</code></p>\
+{alt_box}{url_box}\
+</section>",
+                title = escape_html(&tr("Media")),
+                id_lbl = escape_html(&tr("Asset")),
+                mid = escape_html(media_id),
+            )
+        }
+        BlockNode::Table {
+            title,
+            headers,
+            rows,
+            ..
+        } => {
+            let row_idx = if rows.is_empty() {
+                0
+            } else {
+                params.inspector_row.min(rows.len() - 1)
+            };
+            let col_count = headers.len().max(rows.first().map_or(0, Vec::len));
+            let col_idx = if col_count == 0 {
+                0
+            } else {
+                params.inspector_col.min(col_count - 1)
+            };
+            let title_box = render_field_box(
+                "odv-insp-table-title",
+                &tr("Title"),
+                title.as_deref().unwrap_or(""),
+                &tr("Table title"),
+                params.focused_inspector == Some(InspectorField::TableTitle),
+            );
+            let hdr_val = headers.get(col_idx).map(String::as_str).unwrap_or("");
+            let hdr_box = render_field_box(
+                "odv-insp-table-header",
+                &tr("Header"),
+                hdr_val,
+                &tr("Column header"),
+                params.focused_inspector == Some(InspectorField::TableHeader),
+            );
+            let cell_val = rows
+                .get(row_idx)
+                .and_then(|r| r.get(col_idx))
+                .map(String::as_str)
+                .unwrap_or("");
+            let cell_box = render_field_box(
+                "odv-insp-table-cell",
+                &tr("Cell"),
+                cell_val,
+                &tr("Cell value"),
+                params.focused_inspector == Some(InspectorField::TableCell),
+            );
+            let nav = render_axis_nav(
+                &tr("Row"),
+                row_idx,
+                rows.len(),
+                &tr("Col"),
+                col_idx,
+                col_count,
+            );
+            format!(
+                "<section class=\"odv-insp-section\">\
+<h3>{sec_title}</h3>\
+{title_box}\
+<div class=\"odv-chip-grid\">\
+<button id=\"odv-table-add-row\" class=\"odv-chip\" type=\"button\">{add_r}</button>\
+<button id=\"odv-table-del-row\" class=\"odv-chip\" type=\"button\">{del_r}</button>\
+<button id=\"odv-table-add-col\" class=\"odv-chip\" type=\"button\">{add_c}</button>\
+<button id=\"odv-table-del-col\" class=\"odv-chip\" type=\"button\">{del_c}</button>\
+</div>\
+{nav}{hdr_box}{cell_box}\
+</section>",
+                sec_title = escape_html(&tr("Table")),
+                add_r = escape_html(&tr("+ Row")),
+                del_r = escape_html(&tr("- Row")),
+                add_c = escape_html(&tr("+ Col")),
+                del_c = escape_html(&tr("- Col")),
+            )
+        }
+        BlockNode::StructuredList { list, .. } => {
+            let row_idx = if list.records.is_empty() {
+                0
+            } else {
+                params.inspector_row.min(list.records.len() - 1)
+            };
+            let col_idx = if list.columns.is_empty() {
+                0
+            } else {
+                params.inspector_col.min(list.columns.len() - 1)
+            };
+            let title_box = render_field_box(
+                "odv-insp-list-title",
+                &tr("Title"),
+                &list.title,
+                &tr("List title"),
+                params.focused_inspector == Some(InspectorField::ListTitle),
+            );
+            let col_ref = list.columns.get(col_idx);
+            let col_label = col_ref.map(|c| c.label.as_str()).unwrap_or("");
+            let col_type_lbl = col_ref
+                .map(|c| column_type_label(&c.col_type))
+                .unwrap_or_else(|| tr("Text"));
+            let col_box = render_field_box(
+                "odv-insp-list-col-label",
+                &tr("Column label"),
+                col_label,
+                &tr("Column label"),
+                params.focused_inspector == Some(InspectorField::ListColLabel),
+            );
+            let cell_val = col_ref
+                .and_then(|c| list.records.get(row_idx).map(|r| r.get(&c.id).as_text()))
+                .unwrap_or_default();
+            let cell_box = render_field_box(
+                "odv-insp-list-cell",
+                &tr("Value"),
+                &cell_val,
+                &tr("Record value"),
+                params.focused_inspector == Some(InspectorField::ListCell),
+            );
+            let nav = render_axis_nav(
+                &tr("Record"),
+                row_idx,
+                list.records.len(),
+                &tr("Col"),
+                col_idx,
+                list.columns.len(),
+            );
+            format!(
+                "<section class=\"odv-insp-section\">\
+<h3>{sec_title}</h3>\
+{title_box}\
+<div class=\"odv-chip-grid\">\
+<button id=\"odv-list-add-record\" class=\"odv-chip\" type=\"button\">{add_r}</button>\
+<button id=\"odv-list-del-record\" class=\"odv-chip\" type=\"button\">{del_r}</button>\
+<button id=\"odv-list-add-col\" class=\"odv-chip\" type=\"button\">{add_c}</button>\
+<button id=\"odv-list-cycle-col-type\" class=\"odv-chip\" type=\"button\">{type_lbl}: {col_type}</button>\
+</div>\
+{nav}{col_box}{cell_box}\
+</section>",
+                sec_title = escape_html(&tr("Structured List")),
+                add_r = escape_html(&tr("+ Record")),
+                del_r = escape_html(&tr("- Record")),
+                add_c = escape_html(&tr("+ Col")),
+                type_lbl = escape_html(&tr("Type")),
+                col_type = escape_html(&col_type_lbl),
+            )
+        }
+        BlockNode::Calc { model, .. } => {
+            let m_idx = if model.metrics.is_empty() {
+                0
+            } else {
+                params.inspector_row.min(model.metrics.len() - 1)
+            };
+            let item_count = model.dimensions.first().map_or(0, |d| d.items.len());
+            let i_idx = if item_count == 0 {
+                0
+            } else {
+                params.inspector_col.min(item_count - 1)
+            };
+            let title_box = render_field_box(
+                "odv-insp-calc-title",
+                &tr("Title"),
+                &model.title,
+                &tr("Model title"),
+                params.focused_inspector == Some(InspectorField::CalcTitle),
+            );
+            let metric_ref = model.metrics.get(m_idx);
+            let metric_name = metric_ref.map(|m| m.name.as_str()).unwrap_or("");
+            let metric_formula = metric_ref.and_then(|m| m.formula.as_deref()).unwrap_or("");
+            let name_box = render_field_box(
+                "odv-insp-calc-metric-name",
+                &tr("Metric name"),
+                metric_name,
+                &tr("Metric name"),
+                params.focused_inspector == Some(InspectorField::CalcMetricName),
+            );
+            let formula_box = render_field_box(
+                "odv-insp-calc-formula",
+                &tr("Formula"),
+                metric_formula,
+                &tr("Empty = input value"),
+                params.focused_inspector == Some(InspectorField::CalcFormula),
+            );
+            let value_box = if metric_ref.is_some_and(|m| m.formula.is_none()) {
+                let item_lbl = model
+                    .dimensions
+                    .first()
+                    .and_then(|d| d.items.get(i_idx))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                let lbl = if item_lbl.is_empty() {
+                    tr("Value")
+                } else {
+                    format!("{} ({item_lbl})", tr("Value"))
+                };
+                render_field_box(
+                    "odv-insp-calc-value",
+                    &lbl,
+                    &calc_input_display(model, m_idx, i_idx),
+                    "0",
+                    params.focused_inspector == Some(InspectorField::CalcInputValue),
+                )
+            } else {
+                String::new()
+            };
+            let nav = render_axis_nav(
+                &tr("Metric"),
+                m_idx,
+                model.metrics.len(),
+                &tr("Item"),
+                i_idx,
+                item_count,
+            );
+            format!(
+                "<section class=\"odv-insp-section\">\
+<h3>{sec_title}</h3>\
+{title_box}\
+<div class=\"odv-chip-grid\">\
+<button id=\"odv-calc-add-metric\" class=\"odv-chip\" type=\"button\">{add_m}</button>\
+<button id=\"odv-calc-add-formula\" class=\"odv-chip\" type=\"button\">{add_f}</button>\
+<button id=\"odv-calc-add-dim-item\" class=\"odv-chip\" type=\"button\">{add_i}</button>\
+</div>\
+{nav}{name_box}{formula_box}{value_box}\
+</section>",
+                sec_title = escape_html(&tr("Calculation")),
+                add_m = escape_html(&tr("+ Metric")),
+                add_f = escape_html(&tr("+ Formula")),
+                add_i = escape_html(&tr("+ Item")),
+            )
+        }
+        _ => String::new(),
+    }
 }

@@ -18,10 +18,12 @@ use std::sync::mpsc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {
     OpenDocument,
+    InsertMedia,
     SaveOdv,
     ExportPdf,
     ExportHtml,
     ExportEpub,
+    ExportOdt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,11 +154,12 @@ fn run_blocking_dialog(request: DialogRequest) -> DialogOutcome {
 
 pub fn normalize_selected_path(kind: DialogKind, path: PathBuf) -> PathBuf {
     match kind {
-        DialogKind::OpenDocument => path,
+        DialogKind::OpenDocument | DialogKind::InsertMedia => path,
         DialogKind::SaveOdv => ensure_extension(path, "odv"),
         DialogKind::ExportPdf => ensure_extension(path, "pdf"),
         DialogKind::ExportHtml => ensure_extension(path, "html"),
         DialogKind::ExportEpub => ensure_extension(path, "epub"),
+        DialogKind::ExportOdt => ensure_extension(path, "odt"),
     }
 }
 
@@ -201,6 +204,12 @@ pub fn build_zenity_args(request: &DialogRequest) -> Vec<String> {
                     .to_string(),
             );
         }
+        DialogKind::InsertMedia => {
+            args.push(
+                "--file-filter=Images (*.png *.jpg *.jpeg *.avif) | *.png *.jpg *.jpeg *.avif"
+                    .to_string(),
+            );
+        }
         DialogKind::SaveOdv => {
             args.push("--save".to_string());
             args.push("--confirm-overwrite".to_string());
@@ -221,6 +230,11 @@ pub fn build_zenity_args(request: &DialogRequest) -> Vec<String> {
             args.push("--confirm-overwrite".to_string());
             args.push("--file-filter=ePub 3 (*.epub) | *.epub".to_string());
         }
+        DialogKind::ExportOdt => {
+            args.push("--save".to_string());
+            args.push("--confirm-overwrite".to_string());
+            args.push("--file-filter=OpenDocument Text (*.odt) | *.odt".to_string());
+        }
     }
     let filename = suggested_path_arg(request);
     if !filename.is_empty() {
@@ -231,19 +245,22 @@ pub fn build_zenity_args(request: &DialogRequest) -> Vec<String> {
 
 pub fn build_kdialog_args(request: &DialogRequest) -> Vec<String> {
     let mode = match request.kind {
-        DialogKind::OpenDocument => "--getopenfilename",
+        DialogKind::OpenDocument | DialogKind::InsertMedia => "--getopenfilename",
         DialogKind::SaveOdv
         | DialogKind::ExportPdf
         | DialogKind::ExportHtml
-        | DialogKind::ExportEpub => "--getsavefilename",
+        | DialogKind::ExportEpub
+        | DialogKind::ExportOdt => "--getsavefilename",
     };
     let start = suggested_path_arg(request);
     let filter = match request.kind {
         DialogKind::OpenDocument => "*.odv *.odt *.docx *.xlsx *.ods *.xmind *.mm *.vym",
+        DialogKind::InsertMedia => "*.png *.jpg *.jpeg *.avif",
         DialogKind::SaveOdv => "*.odv",
         DialogKind::ExportPdf => "*.pdf",
         DialogKind::ExportHtml => "*.html",
         DialogKind::ExportEpub => "*.epub",
+        DialogKind::ExportOdt => "*.odt",
     };
     vec![
         "--title".to_string(),
@@ -260,7 +277,10 @@ pub fn build_kdialog_args(request: &DialogRequest) -> Vec<String> {
 
 pub fn build_yad_args(request: &DialogRequest) -> Vec<String> {
     let mut args = vec!["--file".to_string(), format!("--title={}", request.title)];
-    if request.kind != DialogKind::OpenDocument {
+    if !matches!(
+        request.kind,
+        DialogKind::OpenDocument | DialogKind::InsertMedia
+    ) {
         args.push("--save".to_string());
         args.push("--confirm-overwrite".to_string());
     }
@@ -321,5 +341,44 @@ mod tests {
         let epub_k = build_kdialog_args(&epub_req);
         assert!(epub_k.contains(&"--getsavefilename".to_string()));
         assert!(epub_k.contains(&"*.epub".to_string()));
+
+        assert_eq!(
+            normalize_selected_path(DialogKind::ExportOdt, PathBuf::from("/tmp/rapport")),
+            PathBuf::from("/tmp/rapport.odt")
+        );
+        let odt_req = DialogRequest {
+            kind: DialogKind::ExportOdt,
+            title: "Export ODT".to_string(),
+            default_name: "rapport_document.odt".to_string(),
+            initial_dir: Some(PathBuf::from("/tmp")),
+        };
+        let odt_z = build_zenity_args(&odt_req);
+        assert!(odt_z.contains(&"--save".to_string()));
+        assert!(odt_z.contains(&"--file-filter=OpenDocument Text (*.odt) | *.odt".to_string()));
+        let odt_k = build_kdialog_args(&odt_req);
+        assert!(odt_k.contains(&"--getsavefilename".to_string()));
+        assert!(odt_k.contains(&"*.odt".to_string()));
+
+        assert_eq!(
+            normalize_selected_path(DialogKind::InsertMedia, PathBuf::from("/tmp/photo.png")),
+            PathBuf::from("/tmp/photo.png")
+        );
+        let media_req = DialogRequest {
+            kind: DialogKind::InsertMedia,
+            title: "Insert image".to_string(),
+            default_name: String::new(),
+            initial_dir: Some(PathBuf::from("/tmp")),
+        };
+        let media_z = build_zenity_args(&media_req);
+        assert!(!media_z.contains(&"--save".to_string()));
+        assert!(
+            media_z
+                .iter()
+                .any(|a| a.contains("*.png") && a.contains("*.avif"))
+        );
+        let media_k = build_kdialog_args(&media_req);
+        assert!(media_k.contains(&"--getopenfilename".to_string()));
+        let media_y = build_yad_args(&media_req);
+        assert!(!media_y.contains(&"--save".to_string()));
     }
 }

@@ -27,15 +27,19 @@ odv/
 ├── Cargo.toml                  # Workspace Rust ([workspace.lints.rust] unsafe_code = "forbid")
 ├── crates/
 │   ├── odv-core/               # Cœur métier pur (zéro UI, zéro C/C++)
-│   │   ├── model/              # ast.rs, selection.rs (modèle unique), visibility.rs (RGPD), calc.rs, lists.rs
-│   │   ├── commands/           # Registre unique Command -> apply() atomique (1 action humaine = 1 Undo)
+│   │   ├── model/              # ast.rs, selection.rs (modèle unique), visibility.rs (RGPD), calc/{mod,types,formula,eval,project}.rs, lists.rs
+│   │   ├── commands/           # Registre unique Command -> apply() atomique (mod, text, delete, formatting, rich_blocks, mindmap, navigation, tests)
+│   │   ├── editor/             # État éditeur & historique (mod, runs, render, tests)
 │   │   ├── layout/             # layout_block() UNIQUE + chasses AFM Helvetica/Liberation (Écran = PDF)
 │   │   ├── projection/         # 5 projecteurs lecture seule : mindmap, document, epub, presentation, notes
-│   │   └── io/                 # format .odv (atomique POSIX), odt/docx/epub/pptx/ods/xlsx/pdf, i18n, spell, typo
+│   │   ├── odt/                # Interop ODT (mod, export, import)
+│   │   └── media.rs / format.rs / io... # format .odv (atomique POSIX, medias/), docx/epub/ods/xlsx/pdf, i18n, spell, typo
 │   └── odv-ui/                 # Façade mince native Blitz + Winit
-│       ├── app.rs              # Boucle winit, Ctrl+O/S/Export, garde-fou dirty à la fermeture
-│       ├── input.rs            # Traduction clavier/souris -> odv_core::Command (zéro logique d'état parallèle)
-│       ├── chrome.rs           # Barre d'outils fixe, sélecteur de vue, inspecteur latéral repliable (Plume)
+│       ├── app/                # Boucle winit (mod), OdvMediaNetProvider (media_net), sync_dom 3 niveaux (dom_sync), I/O (io_flow), actions (actions), tests
+│       ├── input.rs            # Traduction clavier/souris/chrome -> odv_core::Command (zéro logique d'état parallèle)
+│       ├── chrome.rs           # Barre d'outils fixe (+ insertion Media/Table/List/Calc), sélecteur 4 vues, inspecteur contextuel (Plume)
+│       ├── dialogs.rs          # Dialogues fichiers asynchrones (zenity/kdialog/yad + prompt inline Blitz)
+│       ├── print.rs            # Spouleur d'impression natif (craft-print / CUPS sans GTK)
 │       └── clipboard.rs        # Instance arboard::Clipboard persistante (correctif X11)
 ├── styles/                     # Feuilles CSS standards (tokens.css, document.css, epub.css, presentation.css, mindmap.css)
 ├── locales/                    # Catalogue Gettext (pivot EN, fr.po)
@@ -58,7 +62,8 @@ odv/
 
 ### Ergonomie *Document-First* (inspiration **Plume**)
 - **Arrivée directe sur la feuille d'écriture :** titre en tête de document (`<h1>` unique), édition par blocs sobre (menu `/`, raccourcis Markdown, glisser-déposer de branches/blocs).
-- **Inspecteur latéral droit repliable :** porte les métadonnées du document (`titre`, `auteur`, `langue`, gabarit) et les propriétés contextuelles du bloc actif (visibilité RGPD, note de branche, commentaire présentateur, propriétés de tableau/calcul) — sans modales bloquantes ni réglages locaux de couleurs/bordures.
+- **Inspecteur latéral droit repliable :** porte les métadonnées du document (`titre`, `auteur`, `langue`, gabarit) et les propriétés contextuelles du bloc actif (visibilité RGPD, note de branche, commentaire présentateur, édition autonome des blocs `Media`, `Table`, `StructuredList` et `Calc`) — sans modales bloquantes ni réglages locaux de couleurs/bordures.
+- **Rendu des médias dans Blitz (`OdvMediaNetProvider`) :** résout les URLs `odv://local/medias/{id}.avif` vers le fallback PNG stocké dans `.odv` (ou décodé à la volée depuis l'AVIF pur Rust), assurant l'affichage natif des images en vues Document, Présentation et ePub.
 - **Barre d'outils `position: fixed`** (sans `sticky` ni `backdrop-filter`, non supportés par Blitz 0.3.0-beta.4).
 
 ---
@@ -102,7 +107,7 @@ Le modèle de données croise cinq inspirations complémentaires pour éviter de
 - **Lotus Improv / Quantrix Modeller :** séparation stricte **Dimensions / Items / Formules globales / Vues pivotées** (`Marge = Revenus - Charges`, une seule formule par métrique au lieu de 1 000 copies de cellules).
 - **Decipad *(open-source MIT)* :** cohabitation fluide entre texte narratif et blocs de calcul nommés, *broadcasting* sur les dimensions partagées, unités et insertion dynamique dans les paragraphes (`{Marge.Total}`).
 - **Causal & Pigment :** formules lisibles par variables nommées et pivotage fluide des dimensions entre lignes, colonnes et filtres au niveau de la **projection** sans casser les formules.
-- **Gnumeric :** représentation creuse (*sparse*) et graphe de dépendances **DAG** pour un recalcul incrémental limité aux nœuds dépendants.
+- **Stockage creux (*sparse*) & graphe DAG :** représentation creuse en mémoire et graphe de dépendances acyclique (**DAG**) pour un recalcul incrémental limité aux nœuds dépendants.
 - **Grist *(open-source Apache-2.0)* :** distinction nette entre matrices de calcul et **listes structurées typées** (1 ligne = 1 fiche, colonnes typées, filtres/tris/regroupements côté projection) stockées en JSON dans `document.json` (sans SQLite ni SGBD lourd), projetables en tableau (A4) ou en **fiches lisibles** (smartphone portrait / ePub) et utilisables comme source d'agrégats pour `calc_model`.
 
 ### Stratégie d'import `.xlsx` / `.ods` (Option C hybride — sas type assistant CSV)
@@ -116,7 +121,7 @@ Le modèle de données croise cinq inspirations complémentaires pour éviter de
 
 ## 7. Briques Externes Réutilisées — Écosystème ArtCraft (`storytold`, `MIT OR Apache-2.0`)
 
-Toutes les briques retenues ci-dessous proviennent de l'organisation GitHub [`storytold`](https://github.com/storytold) (`MIT OR Apache-2.0`), à intégrer avec `default-features = false` et un commit exact (`rev = "<sha>"`) pour garantir zéro `egui` et zéro dépendance C/C++ (détails dans [SOURCES_POTENTIELLES_ARTCRAFT.md](SOURCES_POTENTIELLES_ARTCRAFT.md)) :
+Toutes les briques retenues ci-dessous proviennent de l'organisation GitHub [`storytold`](https://github.com/storytold) (`MIT OR Apache-2.0`), intégrées avec `default-features = false` et un commit exact (`rev = "<sha>"`) pour garantir zéro `egui` et zéro dépendance C/C++ (détails dans [SOURCES_POTENTIELLES_ARTCRAFT.md](SOURCES_POTENTIELLES_ARTCRAFT.md)). Note de verrouillage : `odv` épingle `craft-libs@835edd54`, tandis que `gridcraft@0a714912` tire transitivement `craft-libs@842aedc3` dans `Cargo.lock` tant qu'une montée conjointe ou un *vendoring* n'est pas effectué.
 
 | Domaine `odv` | Brique ArtCraft retenue | Ce qu'elle évite de développer |
 | :--- | :--- | :--- |
@@ -132,7 +137,7 @@ Toutes les briques retenues ci-dessous proviennent de l'organisation GitHub [`st
 - **`ui-egui`, `craft-ui`, `gpu-wgpu`, `deckcraft/crates/render`, `apps/deckcraft` :** incompatibles ou redondants avec `Blitz` + `anyrender_vello_cpu` (et `cpal`/ALSA).
 - **Templates DrawingML X/Y de `deckcraft` :** sans intérêt pour le *reflow* sémantique (y compris portrait mobile), géré nativement par `Blitz` + CSS.
 - **`craft-font-subset` :** tire `harfbuzz-subset-sys` (binding C/C++).
-- **`gridcraft/crates/model` & `engine` en bloc :** modèle adressé `A1:B14`, incompatible avec les dimensions nommées Lotus Improv.
+- **`gridcraft/crates/engine` (et `gridcraft-model` comme moteur de calcul) :** modèle adressé `A1:B14`, incompatible avec les dimensions nommées Lotus Improv (`gridcraft-model` n'est utilisé qu'en DTO de lecture seule retourné par `gridcraft-xlsx` dans le sas d'import `.xlsx`).
 - **`storytold/artcraft` :** lanceur IA générative hors périmètre.
 
 ---

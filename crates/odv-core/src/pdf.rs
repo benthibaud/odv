@@ -1,10 +1,11 @@
 use crate::ast::DocumentAst;
 use crate::document_view::{PaperFormat, paginate_document};
 use crate::format::OdvPackage;
-use crate::layout::afm::{PdfFont, encode_winansi, wrap_text_afm};
+use crate::layout::afm::{PdfFont, encode_winansi, text_width_pt, wrap_text_afm};
 use crate::layout::{
-    DL_WINDOW_CLEARANCE_PT, DL_WINDOW_LINE_HEIGHT_PT, DL_WINDOW_X_PT, DL_WINDOW_Y_FROM_TOP_PT,
-    FOOTER_Y_FROM_BOTTOM_PT, HEADER_Y_FROM_TOP_PT, MeasuredLineKind, PAGE_MARGIN_X_PT,
+    CHROME_FONT_SIZE_PT, DL_WINDOW_CLEARANCE_PT, DL_WINDOW_LINE_HEIGHT_PT, DL_WINDOW_X_PT,
+    DL_WINDOW_Y_FROM_TOP_PT, FOOTER_Y_FROM_BOTTOM_PT, HEADER_Y_FROM_TOP_PT, MeasuredLineKind,
+    PAGE_MARGIN_X_PT, TABLE_CELL_LINE_HEIGHT_PT, TABLE_CELL_PADDING_X_PT, TABLE_CELL_PADDING_Y_PT,
     TOP_CONTENT_OFFSET_PT, layout_block_for_lang,
 };
 use crate::media::{
@@ -186,7 +187,10 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
             ScreenRatio::Desktop16x9 => 15.5,
             ScreenRatio::MobilePortrait => 13.5,
         };
-        for (lvl, text, note) in &slide.sub_items {
+        for item in &slide.sub_items {
+            let lvl = &item.level;
+            let text = &item.text;
+            let note = &item.note;
             let depth = lvl.saturating_sub(3) as f32;
             let indent = 8.0 + depth * 18.0;
             let item_size = (base_item_size - depth * 1.5).max(10.5);
@@ -265,7 +269,7 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
         for blk in &slide.slide_blocks {
             cursor_y -= 6.0;
             match blk {
-                SlideBlock::Paragraph(text) => {
+                SlideBlock::Paragraph { text, .. } => {
                     for line in wrap_text_afm(text, max_text_w, PdfFont::Helvetica, kp_size) {
                         if cursor_y < margin + inner_pad {
                             break;
@@ -282,7 +286,7 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
                         cursor_y -= kp_size * 1.35;
                     }
                 }
-                SlideBlock::Blockquote(text) => {
+                SlideBlock::Blockquote { text, .. } => {
                     let indent = 14.0_f32;
                     let lines = wrap_text_afm(
                         text,
@@ -319,7 +323,7 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
                         content.restore_state();
                     }
                 }
-                SlideBlock::Aside { title, body } => {
+                SlideBlock::Aside { title, body, .. } => {
                     if !title.is_empty() && cursor_y >= margin + inner_pad {
                         for line in
                             wrap_text_afm(title, max_text_w, PdfFont::HelveticaBold, base_item_size)
@@ -340,6 +344,38 @@ pub fn export_presentation_pdf(doc: &DocumentAst, ratio: ScreenRatio) -> Vec<u8>
                         }
                     }
                     for line in wrap_text_afm(body, max_text_w, PdfFont::Helvetica, base_item_size)
+                    {
+                        if cursor_y < margin + inner_pad {
+                            break;
+                        }
+                        draw_text_line(
+                            &mut content,
+                            Name(b"F1"),
+                            base_item_size,
+                            text_x,
+                            cursor_y,
+                            (0.93, 0.95, 0.97),
+                            &line,
+                        );
+                        cursor_y -= base_item_size * 1.3;
+                    }
+                }
+                SlideBlock::Media {
+                    alt,
+                    paper_url,
+                    media_id,
+                    ..
+                } => {
+                    let label = if alt.trim().is_empty() {
+                        media_id.as_str()
+                    } else {
+                        alt.as_str()
+                    };
+                    let full = match paper_url.as_deref().filter(|u| !u.trim().is_empty()) {
+                        Some(url) => format!("[Media] {label} ({url})"),
+                        None => format!("[Media] {label}"),
+                    };
+                    for line in wrap_text_afm(&full, max_text_w, PdfFont::Helvetica, base_item_size)
                     {
                         if cursor_y < margin + inner_pad {
                             break;
@@ -463,7 +499,7 @@ pub fn export_document_pdf_with_medias(
         draw_text_line(
             &mut content,
             Name(b"F1"),
-            9.0,
+            CHROME_FONT_SIZE_PT,
             margin,
             page_h - HEADER_Y_FROM_TOP_PT,
             (0.42, 0.45, 0.50),
@@ -615,6 +651,55 @@ pub fn export_document_pdf_with_medias(
                             );
                         }
                     }
+                    MeasuredLineKind::TableRow {
+                        cells,
+                        row_height_pt,
+                        bg_color,
+                    } => {
+                        let row_top = cursor_y + 9.0;
+                        let row_bottom = row_top - row_height_pt;
+                        for cell in &cells {
+                            if let Some((r, g, b)) = bg_color {
+                                content.save_state();
+                                content.set_fill_rgb(r, g, b);
+                                content.rect(cell.x_pt, row_bottom, cell.width_pt, row_height_pt);
+                                content.fill_nonzero();
+                                content.restore_state();
+                            }
+                            content.save_state();
+                            content.set_stroke_rgb(0.82, 0.84, 0.87);
+                            content.set_line_width(0.5);
+                            content.rect(cell.x_pt, row_bottom, cell.width_pt, row_height_pt);
+                            content.stroke();
+                            content.restore_state();
+
+                            for (line_idx, text) in cell.lines.iter().enumerate() {
+                                if text.is_empty() {
+                                    continue;
+                                }
+                                let text_y = row_top
+                                    - TABLE_CELL_PADDING_Y_PT
+                                    - cell.font_size_pt
+                                    - (line_idx as f32) * TABLE_CELL_LINE_HEIGHT_PT;
+                                let text_x = if cell.align_right {
+                                    let text_w = text_width_pt(cell.font, text, cell.font_size_pt);
+                                    (cell.x_pt + cell.width_pt - TABLE_CELL_PADDING_X_PT - text_w)
+                                        .max(cell.x_pt + TABLE_CELL_PADDING_X_PT)
+                                } else {
+                                    cell.x_pt + TABLE_CELL_PADDING_X_PT
+                                };
+                                draw_text_line(
+                                    &mut content,
+                                    Name(cell.font.pdf_name()),
+                                    cell.font_size_pt,
+                                    text_x,
+                                    text_y,
+                                    (0.12, 0.14, 0.16),
+                                    text,
+                                );
+                            }
+                        }
+                    }
                 }
                 cursor_y -= line.advance_y_pt;
             }
@@ -625,7 +710,7 @@ pub fn export_document_pdf_with_medias(
         draw_text_line(
             &mut content,
             Name(b"F1"),
-            9.0,
+            CHROME_FONT_SIZE_PT,
             page_w - margin - 60.0,
             FOOTER_Y_FROM_BOTTOM_PT,
             (0.42, 0.45, 0.50),
@@ -1023,6 +1108,257 @@ mod tests {
                     })
                     .next()
                     .expect("screen page must have at least one non-empty text block");
+
+                let expected_winansi: String = encode_winansi(&first_screen_text)
+                    .into_iter()
+                    .map(decode_winansi_byte)
+                    .map(|c| if c == '\u{00A0}' { ' ' } else { c })
+                    .collect();
+                let normalized_expected = expected_winansi
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let first_pdf_body_line = &body_ops[0].2;
+                let matches_prefix = if normalized_expected.starts_with(first_pdf_body_line) {
+                    true
+                } else if let Some(prefix) = first_pdf_body_line.strip_suffix('-') {
+                    let prefix_ok = normalized_expected.starts_with(prefix);
+                    let continuation_ok = body_ops
+                        .get(1)
+                        .and_then(|next_line| next_line.2.split_whitespace().next())
+                        .is_none_or(|next_word| {
+                            normalized_expected.starts_with(&format!("{prefix}{next_word}"))
+                        });
+                    prefix_ok && continuation_ok
+                } else {
+                    false
+                };
+                assert!(
+                    matches_prefix,
+                    "Page {} ({paper:?}) mismatch: PDF starts with `{first_pdf_body_line}`, screen starts with `{normalized_expected}`",
+                    idx + 1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn contract_mixed_document_screen_pagination_matches_pdf_a4_and_letter() {
+        use crate::ast::BlockNode;
+        use crate::model::calc::{CalcModel, CalcScalar, Coord};
+        use crate::model::lists::{
+            ColumnType, ListViewSpec, StructuredList, TypedColumn, TypedRecord, TypedValue,
+        };
+        use std::collections::BTreeMap;
+
+        let mut doc = DocumentAst::new("Rapport Mixte Multi-Blocs", "fr");
+        doc.push_heading(1, "1. Synthèse générale et cadrage", None);
+        doc.push_paragraph(
+            "Ce document rassemble l'ensemble des blocs sémantiques afin de vérifier que la pagination écran et l'export PDF produisent exactement les mêmes découpages de pages.",
+            Visibility::All,
+        );
+        let quote_id = doc.alloc_id();
+        doc.blocks.push(BlockNode::Blockquote {
+            id: quote_id,
+            children: vec![crate::ast::InlineNode::Text {
+                text: "Note de référence : la source unique de mise en page garantit que chaque bloc occupe la même hauteur sur écran et dans le PDF imprimable.".into(),
+            }],
+            visibility: Visibility::All,
+        });
+        doc.push_list(
+            false,
+            vec![
+                "Premier point de contrôle sur les marges horizontales".into(),
+                "Deuxième point de contrôle sur les interlignes".into(),
+                "Troisième point de contrôle sur la césure automatique".into(),
+            ],
+            Visibility::All,
+        );
+        doc.push_thematic_break();
+        doc.push_media(
+            "diagramme-architecture",
+            "Schéma d'architecture du système de mise en page",
+            Some("https://example.org/schema".into()),
+            Visibility::All,
+        );
+
+        doc.push_heading(2, "2. Tableau analytique avec retour à la ligne", None);
+        doc.push_table(
+            Some("Tableau des lots de livraison".into()),
+            vec!["Lot".into(), "Description détaillée".into(), "Statut".into()],
+            vec![
+                vec![
+                    "Lot A".into(),
+                    "Refonte complète de la feuille de style CSS et génération des variables depuis le moteur Rust.".into(),
+                    "Validé".into(),
+                ],
+                vec![
+                    "Lot B".into(),
+                    "Alignement géométrique des cellules de tableaux entre le rendu écran et l'export PDF vectoriel.".into(),
+                    "Validé".into(),
+                ],
+                vec![
+                    "Lot C".into(),
+                    "Vérification croisée sur un document mixte comportant titres, citations, listes, filets et images.".into(),
+                    "En cours".into(),
+                ],
+            ],
+            Visibility::All,
+        );
+
+        let mut calc = CalcModel::new("calc-budget", "Prévision budgétaire");
+        calc.add_dimension("Trimestre", ["T1", "T2", "T3", "T4"]);
+        calc.add_input_metric("Recettes", ["Trimestre"], Some("#,##0"), Some("EUR"));
+        calc.add_input_metric("Charges", ["Trimestre"], Some("#,##0"), Some("EUR"));
+        for (t, r, c) in [
+            ("T1", 12000.0, 8000.0),
+            ("T2", 15000.0, 9500.0),
+            ("T3", 18000.0, 11000.0),
+            ("T4", 21000.0, 12500.0),
+        ] {
+            calc.set_input_value(
+                "Recettes",
+                Coord(BTreeMap::from([("Trimestre".into(), t.into())])),
+                CalcScalar::number(r),
+            );
+            calc.set_input_value(
+                "Charges",
+                Coord(BTreeMap::from([("Trimestre".into(), t.into())])),
+                CalcScalar::number(c),
+            );
+        }
+        doc.push_calc(calc, Visibility::All);
+
+        let mut records = Vec::new();
+        for i in 1..=8 {
+            let mut rec = BTreeMap::new();
+            rec.insert("item".into(), TypedValue::Text(format!("Élément structuré numéro {i} avec libellé descriptif assez long pour solliciter le retour à la ligne")));
+            rec.insert(
+                "group".into(),
+                TypedValue::Choice(if i <= 4 {
+                    "Groupe Alpha".into()
+                } else {
+                    "Groupe Beta".into()
+                }),
+            );
+            rec.insert("cost".into(), TypedValue::number((i as f64) * 250.0));
+            records.push(TypedRecord::new(format!("rec-{i}"), rec));
+        }
+        let list = StructuredList {
+            id: "sl-1".into(),
+            title: "Inventaire structuré".into(),
+            columns: vec![
+                TypedColumn::new("item", "Désignation", ColumnType::Text),
+                TypedColumn::new("cost", "Coût", ColumnType::Currency),
+            ],
+            records,
+            default_view: ListViewSpec {
+                group_by: Some("group".into()),
+                ..ListViewSpec::default()
+            },
+        };
+        doc.push_structured_list(list, Visibility::All);
+
+        doc.push_heading(3, "3. Développements complémentaires", None);
+        for i in 1..=14 {
+            doc.push_paragraph(
+                format!("Paragraphe complémentaire {i} : ce texte permet d'atteindre plusieurs pages afin de tester les sauts automatiques entre A4 et Letter sur un contenu mixte réaliste."),
+                Visibility::All,
+            );
+        }
+
+        let a4_pages = paginate_document(&doc, PaperFormat::A4);
+        let letter_pages = paginate_document(&doc, PaperFormat::Letter);
+        assert!(
+            a4_pages.len() >= 3,
+            "A4 should span at least 3 pages, got {}",
+            a4_pages.len()
+        );
+        assert!(
+            letter_pages.len() >= 3,
+            "Letter should span at least 3 pages, got {}",
+            letter_pages.len()
+        );
+        let format_differs = a4_pages.len() != letter_pages.len()
+            || a4_pages.iter().zip(letter_pages.iter()).any(|(a, b)| {
+                a.blocks.first().map(|blk| blk.id()) != b.blocks.first().map(|blk| blk.id())
+            });
+        assert!(
+            format_differs,
+            "A4 and Letter must diverge on page count or page breaks for the test to be non-tautological"
+        );
+
+        for paper in [PaperFormat::A4, PaperFormat::Letter] {
+            let screen_pages = paginate_document(&doc, paper);
+            let pdf_bytes = export_document_pdf(&doc, paper);
+            let raw_pdf = String::from_utf8_lossy(&pdf_bytes);
+            let expected_count = format!("/Count {}", screen_pages.len());
+            assert!(
+                raw_pdf.contains(&expected_count),
+                "PDF ({paper:?}) must contain `{expected_count}`"
+            );
+
+            let streams = extract_pdf_page_streams(&pdf_bytes);
+            assert_eq!(
+                streams.len(),
+                screen_pages.len(),
+                "PDF stream count must match screen page count for {paper:?}"
+            );
+
+            for (idx, (screen_page, stream)) in screen_pages.iter().zip(streams.iter()).enumerate()
+            {
+                let text_ops = parse_pdf_text_ops(stream);
+                assert!(
+                    text_ops.len() >= 3,
+                    "PDF page {} ({paper:?}) must contain header, body, and footer",
+                    idx + 1
+                );
+
+                let body_ops = &text_ops[1..text_ops.len() - 1];
+                assert!(
+                    !body_ops.is_empty(),
+                    "PDF page {} ({paper:?}) must contain body text",
+                    idx + 1
+                );
+
+                for &(_, y, _) in body_ops {
+                    assert!(
+                        y > FOOTER_Y_FROM_BOTTOM_PT + 10.0,
+                        "PDF page {} ({paper:?}) body y={y} overflows into footer",
+                        idx + 1
+                    );
+                }
+
+                let first_screen_text = screen_page
+                    .blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        BlockNode::Heading { children, .. }
+                        | BlockNode::Paragraph { children, .. }
+                        | BlockNode::Blockquote { children, .. } => {
+                            let t = crate::projection::plain_inlines(children);
+                            let trimmed = t.trim().to_string();
+                            (!trimmed.is_empty()).then_some(trimmed)
+                        }
+                        BlockNode::Aside { title, .. } => Some(title.clone()),
+                        BlockNode::List { items, .. } => {
+                            items.first().map(|it| crate::projection::plain_inlines(it))
+                        }
+                        BlockNode::Table { title, headers, .. } => title
+                            .clone()
+                            .filter(|t| !t.trim().is_empty())
+                            .or_else(|| headers.first().cloned()),
+                        BlockNode::Calc { model, .. } => Some(model.title.clone()),
+                        BlockNode::StructuredList { list, .. } => Some(list.title.clone()),
+                        BlockNode::Media { alt, media_id, .. } => Some(if alt.trim().is_empty() {
+                            media_id.clone()
+                        } else {
+                            alt.clone()
+                        }),
+                        BlockNode::ThematicBreak { .. } | BlockNode::PageBreak { .. } => None,
+                    })
+                    .next()
+                    .expect("screen page must have at least one visible block");
 
                 let expected_winansi: String = encode_winansi(&first_screen_text)
                     .into_iter()

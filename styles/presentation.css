@@ -368,3 +368,22 @@ blockquote {
 .odv-card-field dd {
     margin: 0;
 }
+
+.odv-media {
+    margin: 0.75rem 0;
+    text-align: center;
+}
+
+.odv-media img {
+    max-width: 100%;
+    max-height: 60vh;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+}
+
+.odv-media figcaption {
+    font-size: 0.9rem;
+    opacity: 0.85;
+    margin-top: 0.35rem;
+}

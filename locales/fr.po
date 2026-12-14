@@ -389,3 +389,159 @@ msgstr "Tableaux importés"
 
 msgid "Import error"
 msgstr "Erreur d'import"
+
+msgid "ePub View"
+msgstr "Vue Livre numérique"
+
+msgid "eBook"
+msgstr "Livre"
+
+msgid "ePub 3 (Reflowable)"
+msgstr "ePub 3 (Fluide)"
+
+msgid "F2: view | Ctrl+Shift+E: ePub | Ctrl+S: save | F8: inspector"
+msgstr "F2 : vue | Ctrl+Maj+E : ePub | Ctrl+S : enregistrer | F8 : inspecteur"
+
+msgid "Export ODT"
+msgstr "Exporter en ODT"
+
+msgid "Exported ODT"
+msgstr "ODT exporté"
+
+msgid "+ Image"
+msgstr "+ Image"
+
+msgid "+ Table"
+msgstr "+ Tableau"
+
+msgid "+ List"
+msgstr "+ Liste"
+
+msgid "+ Calc"
+msgstr "+ Calcul"
+
+msgid "Insert image"
+msgstr "Insérer une image"
+
+msgid "Media inserted"
+msgstr "Média inséré"
+
+msgid "Media error"
+msgstr "Erreur média"
+
+msgid "Asset"
+msgstr "Ressource"
+
+msgid "Alt text"
+msgstr "Texte alternatif"
+
+msgid "Image caption / alt text"
+msgstr "Légende / texte alternatif"
+
+msgid "Paper URL (QR code)"
+msgstr "URL papier (code QR)"
+
+msgid "Table title"
+msgstr "Titre du tableau"
+
+msgid "Header"
+msgstr "En-tête"
+
+msgid "Column header"
+msgstr "En-tête de colonne"
+
+msgid "Cell"
+msgstr "Cellule"
+
+msgid "Cell value"
+msgstr "Valeur de cellule"
+
+msgid "Row"
+msgstr "Ligne"
+
+msgid "Col"
+msgstr "Col."
+
+msgid "+ Row"
+msgstr "+ Ligne"
+
+msgid "- Row"
+msgstr "- Ligne"
+
+msgid "+ Col"
+msgstr "+ Col."
+
+msgid "- Col"
+msgstr "- Col."
+
+msgid "List title"
+msgstr "Titre de la liste"
+
+msgid "Column label"
+msgstr "Libellé de colonne"
+
+msgid "Record"
+msgstr "Fiche"
+
+msgid "+ Record"
+msgstr "+ Fiche"
+
+msgid "- Record"
+msgstr "- Fiche"
+
+msgid "Record value"
+msgstr "Valeur de la fiche"
+
+msgid "Type"
+msgstr "Type"
+
+msgid "Value"
+msgstr "Valeur"
+
+msgid "Text"
+msgstr "Texte"
+
+msgid "Number"
+msgstr "Nombre"
+
+msgid "Currency"
+msgstr "Devise"
+
+msgid "Date"
+msgstr "Date"
+
+msgid "Bool"
+msgstr "Booléen"
+
+msgid "Choice"
+msgstr "Choix"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Model title"
+msgstr "Titre du modèle"
+
+msgid "Metric name"
+msgstr "Nom de la métrique"
+
+msgid "Formula"
+msgstr "Formule"
+
+msgid "Empty = input value"
+msgstr "Vide = valeur saisie"
+
+msgid "Metric"
+msgstr "Métrique"
+
+msgid "Item"
+msgstr "Élément"
+
+msgid "+ Metric"
+msgstr "+ Métrique"
+
+msgid "+ Formula"
+msgstr "+ Formule"
+
+msgid "+ Item"
+msgstr "+ Élément"

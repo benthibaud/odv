@@ -17,7 +17,8 @@ blitz-dom = "0.3.0-beta.4"
 blitz-html = "0.3.0-beta.4"
 blitz-paint = "0.3.0-beta.4"
 blitz-shell = { version = "0.3.0-beta.4", default-features = false, features = ["accessibility", "clipboard"] }
+blitz-traits = "0.3.0-beta.4"
 fontique = { version = "0.12", features = ["fontconfig-dlopen"] }
 parley = "0.12"
 winit = "0.31.0-beta.3"
-craft-print = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-print = { workspace = true }

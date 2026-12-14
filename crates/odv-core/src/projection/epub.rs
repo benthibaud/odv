@@ -224,6 +224,47 @@ pub fn build_epub_chapters(doc: &DocumentAst) -> Vec<EpubChapter> {
     chapters
 }
 
+/// Render a read-only, GDPR-purged reflowable ePub reader HTML fragment for the UI preview.
+pub fn render_epub_reader_html(doc: &DocumentAst) -> String {
+    let chapters = build_epub_chapters(doc);
+    let toc_entries: Vec<&EpubTocEntry> = chapters
+        .iter()
+        .flat_map(|ch| ch.toc_entries.iter())
+        .collect();
+
+    let mut out = String::from("<section class=\"epub-reader\">\n");
+    if !toc_entries.is_empty() {
+        out.push_str("<nav id=\"toc\" class=\"epub-toc\"><ol>\n");
+        for entry in toc_entries {
+            let anchor = entry
+                .href
+                .split_once('#')
+                .map(|(_, a)| a)
+                .unwrap_or(&entry.href);
+            out.push_str(&format!(
+                "<li class=\"epub-toc-lvl-{}\"><a href=\"#{}\">{}</a></li>\n",
+                entry.level.clamp(1, 5),
+                escape_xml(anchor),
+                escape_xml(&entry.label)
+            ));
+        }
+        out.push_str("</ol></nav>\n");
+    }
+
+    for (idx, ch) in chapters.iter().enumerate() {
+        if idx > 0 {
+            out.push_str("<hr class=\"epub-chapter-sep\"/>\n");
+        }
+        out.push_str(&format!(
+            "<article class=\"epub-chapter\" data-chapter-id=\"{}\">\n{}</article>\n",
+            escape_xml(&ch.id),
+            ch.body_xhtml
+        ));
+    }
+    out.push_str("</section>\n");
+    out
+}
+
 pub fn export_epub_bytes(doc: &DocumentAst) -> Result<Vec<u8>, EpubError> {
     export_epub_bytes_with_css(doc, DEFAULT_EPUB_CSS)
 }

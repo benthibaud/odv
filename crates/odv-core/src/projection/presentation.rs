@@ -11,35 +11,74 @@ pub enum ScreenRatio {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlideSubItem {
+    pub id: NodeId,
+    pub level: u8,
+    pub text: String,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlideList {
+    pub id: NodeId,
     pub ordered: bool,
     pub items: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlideBlock {
-    Paragraph(String),
-    Blockquote(String),
+    Paragraph {
+        id: NodeId,
+        text: String,
+    },
+    Blockquote {
+        id: NodeId,
+        text: String,
+    },
     Aside {
+        id: NodeId,
         title: String,
         body: String,
     },
     CalcTable {
+        id: NodeId,
         title: String,
         html: String,
         plain_summary: String,
     },
     SemanticTable {
+        id: NodeId,
         title: String,
         html: String,
         plain_summary: String,
     },
     StructuredList {
+        id: NodeId,
         title: String,
         table_html: String,
         cards_html: String,
         plain_summary: String,
     },
+    Media {
+        id: NodeId,
+        media_id: String,
+        alt: String,
+        paper_url: Option<String>,
+    },
+}
+
+impl SlideBlock {
+    pub fn id(&self) -> NodeId {
+        match self {
+            Self::Paragraph { id, .. }
+            | Self::Blockquote { id, .. }
+            | Self::Aside { id, .. }
+            | Self::CalcTable { id, .. }
+            | Self::SemanticTable { id, .. }
+            | Self::StructuredList { id, .. }
+            | Self::Media { id, .. } => *id,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +88,7 @@ pub struct Slide {
     pub title: String,
     pub level: u8,
     pub keypoints: Vec<String>,
-    pub sub_items: Vec<(u8, String, Option<String>)>,
+    pub sub_items: Vec<SlideSubItem>,
     pub lists: Vec<SlideList>,
     pub slide_blocks: Vec<SlideBlock>,
     pub speaker_cues: Vec<String>,
@@ -86,6 +125,20 @@ impl Slide {
     fn push_script_note(&mut self, note: String) {
         self.script_notes.push(note.clone());
         self.presenter_notes.push(note);
+    }
+
+    pub fn first_block_id(&self) -> Option<NodeId> {
+        self.heading_id
+            .or_else(|| self.sub_items.first().map(|s| s.id))
+            .or_else(|| self.lists.first().map(|l| l.id))
+            .or_else(|| self.slide_blocks.first().map(SlideBlock::id))
+    }
+
+    pub fn contains_block(&self, id: NodeId) -> bool {
+        self.heading_id == Some(id)
+            || self.sub_items.iter().any(|s| s.id == id)
+            || self.lists.iter().any(|l| l.id == id)
+            || self.slide_blocks.iter().any(|b| b.id() == id)
     }
 }
 
@@ -154,11 +207,12 @@ pub fn build_slides(doc: &DocumentAst) -> Vec<Slide> {
             } => {
                 ensure_slide(&mut slides, &doc.title);
                 if let Some(last) = slides.last_mut() {
-                    last.sub_items.push((
-                        *level,
-                        calc_ctx.resolve_inline_text(&plain_inlines(children)),
-                        note.as_deref().map(|n| calc_ctx.resolve_inline_text(n)),
-                    ));
+                    last.sub_items.push(SlideSubItem {
+                        id: *id,
+                        level: *level,
+                        text: calc_ctx.resolve_inline_text(&plain_inlines(children)),
+                        note: note.as_deref().map(|n| calc_ctx.resolve_inline_text(n)),
+                    });
                     if let Some(pnote) = doc.presenter_note(*id) {
                         last.push_speaker_cue(&calc_ctx.resolve_inline_text(pnote));
                     }
@@ -177,6 +231,7 @@ pub fn build_slides(doc: &DocumentAst) -> Vec<Slide> {
                     if !item_texts.is_empty() {
                         last.push_script_note(item_texts.join(" • "));
                         last.lists.push(SlideList {
+                            id: *id,
                             ordered: *ordered,
                             items: item_texts,
                         });
@@ -192,7 +247,10 @@ pub fn build_slides(doc: &DocumentAst) -> Vec<Slide> {
                     let quote = calc_ctx.resolve_inline_text(&plain_inlines(children));
                     if !quote.trim().is_empty() {
                         last.push_script_note(quote.clone());
-                        last.slide_blocks.push(SlideBlock::Blockquote(quote));
+                        last.slide_blocks.push(SlideBlock::Blockquote {
+                            id: *id,
+                            text: quote,
+                        });
                     }
                     if let Some(pnote) = doc.presenter_note(*id) {
                         last.push_speaker_cue(&calc_ctx.resolve_inline_text(pnote));
@@ -209,6 +267,7 @@ pub fn build_slides(doc: &DocumentAst) -> Vec<Slide> {
                         last.push_script_note(plain_summary.clone());
                     }
                     last.slide_blocks.push(SlideBlock::CalcTable {
+                        id: *id,
                         title: model.title.clone(),
                         html,
                         plain_summary,
@@ -241,6 +300,7 @@ pub fn build_slides(doc: &DocumentAst) -> Vec<Slide> {
                         last.push_script_note(plain_summary.clone());
                     }
                     last.slide_blocks.push(SlideBlock::SemanticTable {
+                        id: *id,
                         title: title.clone().unwrap_or_else(|| "Table".into()),
                         html,
                         plain_summary,
@@ -261,10 +321,34 @@ pub fn build_slides(doc: &DocumentAst) -> Vec<Slide> {
                         last.push_script_note(plain_summary.clone());
                     }
                     last.slide_blocks.push(SlideBlock::StructuredList {
+                        id: *id,
                         title: list.title.clone(),
                         table_html,
                         cards_html,
                         plain_summary,
+                    });
+                    if let Some(pnote) = doc.presenter_note(*id) {
+                        last.push_speaker_cue(&calc_ctx.resolve_inline_text(pnote));
+                    }
+                }
+            }
+            BlockNode::Media {
+                id,
+                media_id,
+                alt,
+                paper_url,
+                ..
+            } => {
+                ensure_slide(&mut slides, &doc.title);
+                if let Some(last) = slides.last_mut() {
+                    if !alt.trim().is_empty() {
+                        last.push_script_note(alt.clone());
+                    }
+                    last.slide_blocks.push(SlideBlock::Media {
+                        id: *id,
+                        media_id: media_id.clone(),
+                        alt: alt.clone(),
+                        paper_url: paper_url.clone(),
                     });
                     if let Some(pnote) = doc.presenter_note(*id) {
                         last.push_speaker_cue(&calc_ctx.resolve_inline_text(pnote));
@@ -333,13 +417,19 @@ fn append_slide_body_html(
     }
     if !slide.sub_items.is_empty() {
         out.push_str(&format!("<ul class=\"slide-subitems {reveal_cls}\">\n"));
-        for (lvl, text, note) in &slide.sub_items {
-            let clamped = (*lvl).clamp(3, 5);
+        for item in &slide.sub_items {
+            let clamped = item.level.clamp(3, 5);
+            let id_attr = if with_id {
+                format!(" id=\"odv-{}\"", item.id.0)
+            } else {
+                String::new()
+            };
+            let blk_cls = if with_id { " odv-block" } else { "" };
             out.push_str(&format!(
-                "<li class=\"slide-sub-lvl-{clamped} slide-reveal-item\">{}",
-                escape_html(text)
+                "<li{id_attr} class=\"slide-sub-lvl-{clamped} slide-reveal-item{blk_cls}\">{}",
+                escape_html(&item.text)
             ));
-            if let Some(n) = note {
+            if let Some(n) = &item.note {
                 out.push_str(&format!(" — <em>{}</em>", escape_html(n)));
             }
             out.push_str("</li>\n");
@@ -348,7 +438,15 @@ fn append_slide_body_html(
     }
     for list in &slide.lists {
         let tag = if list.ordered { "ol" } else { "ul" };
-        out.push_str(&format!("<{tag} class=\"slide-list {reveal_cls}\">\n"));
+        let id_attr = if with_id {
+            format!(" id=\"odv-{}\"", list.id.0)
+        } else {
+            String::new()
+        };
+        let blk_cls = if with_id { " odv-block" } else { "" };
+        out.push_str(&format!(
+            "<{tag}{id_attr} class=\"slide-list {reveal_cls}{blk_cls}\">\n"
+        ));
         for item in &list.items {
             out.push_str(&format!(
                 "<li class=\"slide-reveal-item\">{}</li>\n",
@@ -358,33 +456,87 @@ fn append_slide_body_html(
         out.push_str(&format!("</{tag}>\n"));
     }
     for blk in &slide.slide_blocks {
+        let id_attr = if with_id {
+            format!(" id=\"odv-{}\"", blk.id().0)
+        } else {
+            String::new()
+        };
+        let blk_cls = if with_id { " odv-block" } else { "" };
         match blk {
-            SlideBlock::Paragraph(text) => {
-                out.push_str(&format!("<p>{}</p>\n", escape_html(text)));
-            }
-            SlideBlock::Blockquote(text) => {
-                out.push_str(&format!("<blockquote>{}</blockquote>\n", escape_html(text)));
-            }
-            SlideBlock::Aside { title, body } => {
+            SlideBlock::Paragraph { text, .. } => {
+                let cls_attr = if with_id { " class=\"odv-block\"" } else { "" };
                 out.push_str(&format!(
-                    "<aside class=\"slide-aside\"><h4>{}</h4><p>{}</p></aside>\n",
+                    "<p{id_attr}{cls_attr}>{}</p>\n",
+                    escape_html(text)
+                ));
+            }
+            SlideBlock::Blockquote { text, .. } => {
+                let cls_attr = if with_id { " class=\"odv-block\"" } else { "" };
+                out.push_str(&format!(
+                    "<blockquote{id_attr}{cls_attr}>{}</blockquote>\n",
+                    escape_html(text)
+                ));
+            }
+            SlideBlock::Aside { title, body, .. } => {
+                out.push_str(&format!(
+                    "<aside{id_attr} class=\"slide-aside{blk_cls}\"><h4>{}</h4><p>{}</p></aside>\n",
                     escape_html(title),
                     escape_html(body)
                 ));
             }
             SlideBlock::CalcTable { html, .. } | SlideBlock::SemanticTable { html, .. } => {
-                out.push_str(html);
+                if with_id {
+                    out.push_str(&format!("<div{id_attr} class=\"odv-block\">{html}</div>\n"));
+                } else {
+                    out.push_str(html);
+                }
             }
             SlideBlock::StructuredList {
                 table_html,
                 cards_html,
                 ..
             } => {
-                if ratio == ScreenRatio::MobilePortrait {
-                    out.push_str(cards_html);
+                let inner = if ratio == ScreenRatio::MobilePortrait {
+                    cards_html
                 } else {
-                    out.push_str(table_html);
+                    table_html
+                };
+                if with_id {
+                    out.push_str(&format!(
+                        "<div{id_attr} class=\"odv-block\">{inner}</div>\n"
+                    ));
+                } else {
+                    out.push_str(inner);
                 }
+            }
+            SlideBlock::Media {
+                media_id,
+                alt,
+                paper_url,
+                ..
+            } => {
+                let link = paper_url
+                    .as_deref()
+                    .filter(|u| !u.trim().is_empty())
+                    .map(|u| {
+                        format!(
+                            " <span class=\"media-paper-link\">{}</span>",
+                            escape_html(u)
+                        )
+                    })
+                    .unwrap_or_default();
+                let cls_attr = if with_id {
+                    " class=\"odv-media odv-block\""
+                } else {
+                    " class=\"odv-media\""
+                };
+                out.push_str(&format!(
+                    "<figure{id_attr}{cls_attr}><img src=\"medias/{}.avif\" alt=\"{}\" /><figcaption>{}{}</figcaption></figure>\n",
+                    escape_html(media_id),
+                    escape_html(alt),
+                    escape_html(alt),
+                    link
+                ));
             }
         }
     }
@@ -555,15 +707,21 @@ fn block_as_slide_block(
     calc_ctx: &crate::model::calc::CalcDocumentContext,
 ) -> Option<SlideBlock> {
     match block {
-        BlockNode::Paragraph { children, .. } => Some(SlideBlock::Paragraph(
-            calc_ctx.resolve_inline_text(&plain_inlines(children)),
-        )),
-        BlockNode::Blockquote { children, .. } => Some(SlideBlock::Blockquote(
-            calc_ctx.resolve_inline_text(&plain_inlines(children)),
-        )),
+        BlockNode::Paragraph { id, children, .. } => Some(SlideBlock::Paragraph {
+            id: *id,
+            text: calc_ctx.resolve_inline_text(&plain_inlines(children)),
+        }),
+        BlockNode::Blockquote { id, children, .. } => Some(SlideBlock::Blockquote {
+            id: *id,
+            text: calc_ctx.resolve_inline_text(&plain_inlines(children)),
+        }),
         BlockNode::Aside {
-            title, children, ..
+            id,
+            title,
+            children,
+            ..
         } => Some(SlideBlock::Aside {
+            id: *id,
             title: title.clone(),
             body: calc_ctx.resolve_inline_text(&plain_inlines(children)),
         }),

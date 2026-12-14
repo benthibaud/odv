@@ -262,7 +262,6 @@ pub fn apply_micro_typo(
             ("manoeuvre", "manœuvre"),
             ("Manoeuvre", "Manœuvre"),
             ("manoeuvres", "manœuvres"),
-            ("desoeuvre", "désœuvré"),
             ("noeud", "nœud"),
             ("Noeud", "Nœud"),
             ("noeuds", "nœuds"),
@@ -339,8 +338,9 @@ mod tests {
             apply_micro_typo(fr, "Le Coeur", "!"),
             (5, "Cœur\u{00A0}!".into())
         );
-        // Must NOT corrupt words like "coexister" or "moelle"
+        // Must NOT corrupt words like "coexister" or "moelle" or add accents ("desoeuvre")
         assert_eq!(apply_micro_typo(fr, "coexister", " "), (0, " ".into()));
+        assert_eq!(apply_micro_typo(fr, "desoeuvre", " "), (0, " ".into()));
 
         // Swiss French: no non-breaking space before double punctuation, compact guillemets
         assert_eq!(apply_micro_typo(ch, "bonjour", "!"), (0, "!".into()));

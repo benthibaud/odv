@@ -18,22 +18,22 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
 spellbook = "0.4.2"
 pdf-writer = "0.15"
-craft-epub = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
-craft-odf = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
-craft-docx = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
-craft-opc = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
-craft-wordmodel = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
-craft-image-codecs = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false, features = ["avif", "avif-decode"] }
-craft-text = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false, features = ["segment"] }
-craft-ods = { git = "https://github.com/storytold/craft-libs.git", rev = "835edd54fe1de21c1501c2eea71fc5f993b7b3e3", default-features = false }
+craft-epub = { workspace = true }
+craft-odf = { workspace = true }
+craft-docx = { workspace = true }
+craft-opc = { workspace = true }
+craft-wordmodel = { workspace = true }
+craft-image-codecs = { workspace = true, features = ["avif", "avif-decode"] }
+craft-text = { workspace = true, features = ["segment"] }
+craft-ods = { workspace = true }
 hypher = "0.1"
 qrcode = { version = "0.14", default-features = false }
-gridcraft-core = { git = "https://github.com/storytold/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
-gridcraft-numfmt = { git = "https://github.com/storytold/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
-gridcraft-math = { git = "https://github.com/storytold/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
-gridcraft-functions = { git = "https://github.com/storytold/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
-gridcraft-model = { git = "https://github.com/storytold/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
-gridcraft-xlsx = { git = "https://github.com/storytold/gridcraft.git", rev = "0a7149122223aeceef92076189c9a6ab55c7f03b", default-features = false }
+gridcraft-core = { workspace = true }
+gridcraft-numfmt = { workspace = true }
+gridcraft-math = { workspace = true }
+gridcraft-functions = { workspace = true }
+gridcraft-model = { workspace = true }
+gridcraft-xlsx = { workspace = true }
 
 [[test]]
 name = "it"

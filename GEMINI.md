@@ -16,7 +16,6 @@
   4. Écran / Présentation (16:9 / portrait, HTML autonome avec purge physique RGPD des blocs `.only-print`)
 - **Documents de référence à consulter avant toute action :**
   - `NOTES_CADRAGE.md`, `ARCHITECTURE.md`, `ROADMAP.md`
-  - `AUDIT_OPUS_CRITIQUE.md` et `implementation_plan.md` (priorités d'assainissement Phase 2.5)
   - `SOURCES_POTENTIELLES_ARTCRAFT.md` (briques Rust externes réutilisables)
 
 ---
@@ -37,8 +36,10 @@
    - **Avertissement à la fermeture (`dirty == true`) :** confirmer avant toute fermeture de fenêtre ou changement de document si l'AST comporte des modifications non enregistrées.
    - **Isolation projection vs AST :** les 4 vues caméléon et les classes de visibilité (`.only-print`, `.only-web`, `.only-epub`) filtrent uniquement la projection et NE DOIVENT JAMAIS muter ni supprimer de nœuds de l'AST en mémoire (hors purge physique explicite à l'export HTML autonome).
    - **Contrôle d'intégrité avant écriture :** vérifier la validité de l'archive `.odv` avant le `rename` atomique (en complément de l'écriture atomique POSIX) pour ne jamais écraser un document sain par un fichier vide ou tronqué.
-7. **Internationalisation (`DOIT`) :** langue pivot anglaise stricte dans le code source (zéro chaîne française en dur dans le code) ; traduction française active dans `locales/fr.po`.
+7. **Internationalisation (`DOIT`) :** langue pivot anglaise stricte dans le code source (zéro chaîne française en dur dans le code) ; traduction française active dans `locales/fr.po`, vérifiée automatiquement par le test de contrat i18n dans `tests/it/main.rs`.
 8. **Sources externes (`DEVRAIT`) :** avant d'implémenter un parseur ou exporteur (ePub, ODT, DOCX, PDF, AVIF, formules), évaluer les briques recensées dans `SOURCES_POTENTIELLES_ARTCRAFT.md` (`default-features = false`, commit `rev` épinglé).
+9. **Hygiène dépendances & licences (`DOIT`) :** lors de tout ajout ou montée de dépendance, vérifier l'absence de doublons de versions/révisions (`Cargo.lock` / `cargo tree -d`) et maintenir `NOTICE` à jour.
+10. **Modularité des fichiers (`DEVRAIT`) :** éviter de dépasser ~1 200 lignes hors tests par fichier source ; découper les nouveaux domaines en sous-modules.
 
 ---
 

@@ -1,7 +1,7 @@
 # Notes de Cadrage — Projet `odv` (Open Document View)
 
 > Document de passation pour démarrer une nouvelle session directement depuis le dossier `odv/`.  
-> Références historiques antérieures (15 sept. 2026) rapatriées dans ce dossier : `./cahier_des_charges_traitement_de_texte_moderne.md` et `./rapport_gnumeric_architecture_performance.md` (origine : `/media/ben/Amovible/Antigravity/profile/antigravity/brain/d2796729-3bf6-4818-b89a-22d0ee33faaa/`).  
+> Référence historique antérieure (15 sept. 2026) rapatriée dans ce dossier : `./cahier_des_charges_traitement_de_texte_moderne.md`.  
 > Briques Rust externes inventoriées : `./SOURCES_POTENTIELLES_ARTCRAFT.md` (écosystème `storytold/craft-libs`, `wordcraft`, `gridcraft`, licence Apache-2.0).
 
 ---
@@ -36,23 +36,8 @@
   - **Langue pivot du code source : Anglais strict** (zéro chaîne française en dur dans le code).
   - **Traduction active dès le départ : Français (`fr.po` / Gettext) uniquement** pour les tests, sans traduire 55 langues avant maturité.
 
-## 4. Statut Courant & Priorité Immédiate pour la Prochaine Session
-
-> [!IMPORTANT]
-> **ALERTE PASSATION — AUDIT OPUS & PLAN RÉVISÉ (21 nov. 2026) :**
-> Un audit critique approfondi a été mené sur le code existant et sur le plan d'assainissement.
-> **À la réouverture du projet, consulter impérativement en priorité absolue :**
-> 1. Le rapport d'audit exhaustif : `./AUDIT_OPUS_CRITIQUE.md` (copie pérenne dans le projet) et l'artifact d'audit associé.
-> 2. Le plan d'implémentation révisé : `./implementation_plan.md`.
->
-> **Rappels clés des faiblesses critiques relevées par l'audit Opus à traiter avant toute nouvelle phase :**
-> - **Absence de persistance UI (Urgence 1) :** Pas de `Ctrl+S`, et `Échap` quitte l'application sans confirmation (perte de données immédiate).
-> - **Ctrl+A & Modèle de sélection :** Ne pas poser de rustines sur `select_all_document`. Supprimer cet état parallèle et unifier `Ctrl+A` avec les sélections ordinaires (ancre au 1er bloc, curseur au dernier).
-> - **Fuite RGPD lors des fusions de blocs :** Une sélection multi-blocs supprimée fusionne le contenu restant sans respecter les niveaux de visibilité (`OnlyPrint` ne doit jamais devenir `All`).
-> - **Blocs orphelins :** Les listes (`List`) et filets (`ThematicBreak`) sont invisibles en vue Document mais paginés et imprimés en PDF, et risquent d'être supprimés à l'aveugle par l'utilisateur.
-> - **Unification Écran / Pagination / PDF :** La césure heuristique n'est pas le vrai problème : ce sont les métriques (tailles, largeurs, interlignes) qui sont triplées. Il faut un `layout_block` unique avec table de chasses AFM standard.
-> - **Limitations Blitz 0.3.0-beta.4 :** Pas de `position: sticky` (traité comme relative/static) ni de `backdrop-filter: blur`. Utiliser `position: fixed`.
-> - **Micro-typographie au collage :** Ne pas altérer le texte collé par lot (ne pas corrompre URLs/code) mais découper les `\n` en vrais paragraphes distincts.
+## 4. Clôture de l'Assainissement & État Actuel
+- Les priorités d'assainissement de la Phase 2.5 (sauvegarde `Ctrl+S` atomique, garde-fou sur `Échap`, unification de `Ctrl+A`, cloisonnement RGPD à la fusion, `layout_block` unifié AFM, barre d'outils `position: fixed`, découpage au collage, autonomie UI sur les blocs riches) ont été implémentées et vérifiées (voir `ARCHITECTURE.md` et `ROADMAP.md`).
 
 ---
 

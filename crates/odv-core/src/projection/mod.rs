@@ -45,6 +45,11 @@ pub fn is_block_visible_in_mode(block: &BlockNode, mode: ViewMode) -> bool {
             matches!(
                 block,
                 BlockNode::Heading { .. }
+                    | BlockNode::List { .. }
+                    | BlockNode::Blockquote { .. }
+                    | BlockNode::Calc { .. }
+                    | BlockNode::Table { .. }
+                    | BlockNode::StructuredList { .. }
                     | BlockNode::PageBreak {
                         target: BreakTarget::Screen,
                         ..

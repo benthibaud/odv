@@ -37,58 +37,59 @@ blockquote {
 .paper-sheet {
     position: relative;
     box-sizing: border-box;
-    margin: 0 auto 28pt auto;
-    padding: 12mm 20mm 14mm 20mm;
+    margin: 0 auto var(--paper-sheet-gap) auto;
+    padding: var(--paper-padding-top) var(--paper-margin-x) var(--paper-padding-bottom) var(--paper-margin-x);
     background: var(--surface);
     border: 2px solid #94a3b8;
     box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
     font-family: "Liberation Sans", "Nimbus Sans", Helvetica, Arial, sans-serif;
     font-kerning: none;
-    font-size: 11pt;
-    line-height: 15pt;
+    font-size: var(--doc-body-size);
+    line-height: var(--doc-body-line-height);
 }
 
 .paper-sheet .odv-block {
     padding: 0;
     border-left: none;
+    min-height: var(--doc-body-line-height);
 }
 
 .paper-sheet .odv-active-block {
     outline: 1.5pt solid var(--accent);
 }
 
-.paper-sheet h1 { font-size: 20pt; line-height: 26pt; margin: 0 0 6pt 0; }
-.paper-sheet h2 { font-size: 16pt; line-height: 20.8pt; margin: 0 0 6pt 0; }
-.paper-sheet h3 { font-size: 13.5pt; line-height: 17.55pt; margin: 0 0 6pt 0; }
-.paper-sheet h4, .paper-sheet h5 { font-size: 12pt; line-height: 15.6pt; margin: 0 0 6pt 0; }
-.paper-sheet p { font-size: 11pt; line-height: 15pt; margin: 0 0 6pt 0; }
+.paper-sheet h1 { font-size: var(--doc-h1-size); line-height: var(--doc-h1-line-height); margin: 0 0 var(--doc-block-gap) 0; }
+.paper-sheet h2 { font-size: var(--doc-h2-size); line-height: var(--doc-h2-line-height); margin: 0 0 var(--doc-block-gap) 0; }
+.paper-sheet h3 { font-size: var(--doc-h3-size); line-height: var(--doc-h3-line-height); margin: 0 0 var(--doc-block-gap) 0; }
+.paper-sheet h4, .paper-sheet h5 { font-size: var(--doc-h4-size); line-height: var(--doc-h4-line-height); margin: 0 0 var(--doc-block-gap) 0; }
+.paper-sheet p { font-size: var(--doc-body-size); line-height: var(--doc-body-line-height); margin: 0 0 var(--doc-block-gap) 0; }
 .paper-sheet blockquote {
-    font-size: 10.5pt;
-    line-height: 14.5pt;
-    margin: 0 0 6pt 0;
-    padding-left: 16pt;
+    font-size: var(--doc-quote-size);
+    line-height: var(--doc-quote-line-height);
+    margin: 0 0 var(--doc-block-gap) 0;
+    padding-left: var(--doc-quote-indent);
     border-left: 2pt solid var(--accent);
 }
 .paper-sheet aside {
-    font-size: 10.5pt;
-    line-height: 14.5pt;
-    margin: 0 0 8pt 0;
-    padding: 0 10pt;
+    font-size: var(--doc-aside-size);
+    line-height: var(--doc-aside-line-height);
+    margin: 0 0 var(--doc-aside-gap) 0;
+    padding: 0 var(--doc-aside-pad-x);
 }
 .paper-sheet aside h4 {
-    font-size: 11pt;
-    line-height: 15pt;
+    font-size: var(--doc-aside-title-size);
+    line-height: var(--doc-aside-title-line-height);
     margin: 0;
 }
 
 .paper-a4 {
-    width: 210mm;
-    min-height: 297mm;
+    width: var(--paper-a4-width);
+    min-height: var(--paper-a4-height);
 }
 
 .paper-letter {
-    width: 215.9mm;
-    min-height: 279.4mm;
+    width: var(--paper-letter-width);
+    min-height: var(--paper-letter-height);
 }
 
 .paper-body {
@@ -97,16 +98,16 @@ blockquote {
 }
 
 .paper-a4 .paper-body {
-    min-height: 719.89pt;
+    min-height: var(--paper-a4-body-min-height);
 }
 
 .paper-letter .paper-body {
-    min-height: 670pt;
+    min-height: var(--paper-letter-body-min-height);
 }
 
 .paper-header, .paper-footer {
-    font-size: 9pt;
-    line-height: 12pt;
+    font-size: var(--doc-chrome-size);
+    line-height: var(--doc-chrome-line-height);
     opacity: 0.65;
 }
 
@@ -125,7 +126,7 @@ blockquote {
 
 address.destinataire-fenetre {
     font-style: normal;
-    margin-left: 85mm;
+    margin-left: var(--paper-dl-margin-left);
     margin-bottom: 20pt;
     padding: 6pt 10pt;
     border: 1px dashed var(--border);
@@ -133,10 +134,10 @@ address.destinataire-fenetre {
 
 .paper-sheet ul,
 .paper-sheet ol {
-    margin: 0 0 6pt 0;
-    padding-left: 12pt;
-    font-size: 11pt;
-    line-height: 15pt;
+    margin: 0 0 var(--doc-block-gap) 0;
+    padding-left: var(--doc-list-indent);
+    font-size: var(--doc-body-size);
+    line-height: var(--doc-body-line-height);
 }
 
 .paper-sheet li {
@@ -147,7 +148,7 @@ hr,
 hr.odv-thematic-break {
     border: none;
     border-top: 1pt solid var(--border);
-    margin: 7pt 0;
+    margin: var(--doc-hr-margin-y) 0;
 }
 
 hr.odv-thematic-break.odv-active-block {
@@ -159,31 +160,40 @@ hr.odv-thematic-break.odv-active-block {
 }
 
 .odv-table-block,
-.odv-structured-list {
-    margin: 8pt 0;
+.odv-structured-list,
+.calc-table {
+    margin: 0 0 var(--doc-table-margin-bottom) 0;
 }
 
 .odv-table-title,
-.odv-list-title {
-    margin: 0 0 4pt 0;
-    font-size: 11pt;
+.odv-list-title,
+.calc-table figcaption {
+    margin: 0 0 var(--doc-table-title-gap) 0;
+    font-size: var(--doc-table-title-size);
+    line-height: var(--doc-table-title-line-height);
     font-weight: 700;
 }
 
-.odv-semantic-table {
+.odv-semantic-table,
+.calc-table table {
     width: 100%;
+    table-layout: fixed;
     border-collapse: collapse;
-    font-size: 10pt;
+    font-size: var(--doc-table-cell-size);
+    line-height: var(--doc-table-cell-line-height);
 }
 
 .odv-semantic-table th,
-.odv-semantic-table td {
-    border: 1px solid var(--border);
-    padding: 4pt 6pt;
+.odv-semantic-table td,
+.calc-table th,
+.calc-table td {
+    border: var(--doc-table-border) solid var(--border);
+    padding: var(--doc-table-cell-pad-y) var(--doc-table-cell-pad-x);
     text-align: left;
 }
 
-.odv-semantic-table thead th {
+.odv-semantic-table thead th,
+.calc-table thead th {
     background: var(--surface);
     font-weight: 700;
 }
@@ -228,4 +238,27 @@ hr.odv-thematic-break.odv-active-block {
 
 .odv-card-field dd {
     margin: 0;
+}
+
+.paper-spacer {
+    width: 1px;
+    pointer-events: none;
+}
+
+.odv-media {
+    margin: 10pt 0;
+    text-align: center;
+}
+
+.odv-media img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 auto;
+}
+
+.odv-media figcaption {
+    font-size: 9pt;
+    opacity: 0.8;
+    margin-top: 4pt;
 }

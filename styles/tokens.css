@@ -226,6 +226,7 @@ main#odv-main.odv-with-inspector {
 .odv-block {
     padding: 4px 6px;
     border-left: 3px solid transparent;
+    min-height: 1.4em;
 }
 
 .odv-active-block {
@@ -234,10 +235,12 @@ main#odv-main.odv-with-inspector {
 }
 
 .odv-caret {
+    display: inline-block;
+    position: absolute;
+    width: 2px;
+    height: 1.15em;
     background: var(--accent, #1d4ed8);
-    color: #ffffff;
-    padding: 0 1px;
-    font-weight: 700;
+    pointer-events: none;
 }
 
 .odv-selection {
@@ -353,4 +356,50 @@ aside h4 {
     background: #1d4ed8;
     border-color: #1e40af;
     color: #ffffff;
+}
+
+.epub-reader {
+    max-width: 68ch;
+    margin: 1.5rem auto;
+    padding: 1.5rem 2rem;
+    background: var(--chrome-surface);
+    color: var(--chrome-ink);
+    border: 1px solid var(--chrome-border);
+    border-radius: 6px;
+    font-family: var(--font-serif);
+    line-height: 1.55;
+}
+
+.epub-toc {
+    margin-bottom: 1.5rem;
+    padding: 0.75rem 1rem;
+    background: var(--chrome-bg);
+    border: 1px solid var(--chrome-border);
+    border-radius: 4px;
+    font-family: var(--font-sans);
+    font-size: 0.9rem;
+}
+
+.epub-toc ol {
+    margin: 0;
+    padding-left: 1.25rem;
+}
+
+.epub-toc-lvl-2 {
+    margin-left: 1rem;
+}
+
+.epub-toc-lvl-3 {
+    margin-left: 2rem;
+}
+
+.epub-toc-lvl-4,
+.epub-toc-lvl-5 {
+    margin-left: 2.75rem;
+}
+
+.epub-chapter-sep {
+    margin: 2rem 0;
+    border: 0;
+    border-top: 1px solid var(--chrome-border);
 }
